@@ -6,11 +6,11 @@ import Link from "next/link"
 import Image from "next/image"
 import {
   LayoutDashboard, Package, UtensilsCrossed, LogOut, ChefHat, Calendar,
-  TrendingUp, ShoppingCart, Moon, FileDown, Loader2, Users, Ellipsis, Printer,
+  TrendingUp, ShoppingCart, Moon, FileDown, Loader2, Users, Ellipsis, Printer, BarChart3,
   type LucideIcon,
 } from "lucide-react"
 
-import { useCurrentUser, clearSession } from "@/lib/auth"
+import { useCurrentUser, clearSession, logoutRemote } from "@/lib/auth"
 import { OPEN_PRINTER_EVENT } from "@/lib/printer"
 import { cn } from "@/lib/utils"
 import { Modal } from "@/components/ui/modal"
@@ -25,6 +25,7 @@ const ADMIN_NAV: NavItem[] = [
   { href: "/tables",    icon: UtensilsCrossed, label: "Mesas",            short: "Mesas" },
   { href: "/inventory", icon: Package,         label: "Inventario",       short: "Inventario" },
   { href: "/purchases", icon: ShoppingCart,    label: "Compras y gastos", short: "Compras", feature: "cash_management" },
+  { href: "/reports",   icon: BarChart3,       label: "Reportes",         short: "Reportes" },
   { href: "/employees", icon: Users,           label: "Empleados",        short: "Equipo" },
 ]
 
@@ -35,7 +36,7 @@ const EMPLOYEE_NAV: NavItem[] = [
 const SOON = [
   { icon: ChefHat,    label: "Cocina KDS" },
   { icon: Calendar,   label: "Reservaciones" },
-  { icon: TrendingUp, label: "Reportes" },
+  { icon: TrendingUp, label: "Analítica avanzada" },
 ]
 
 // en celular la barra de abajo trae estos cuatro; el resto va en "Más"
@@ -68,6 +69,7 @@ export default function Sidebar() {
   const { openClose, openPdf, pdfLoading, modals } = useDayActions(restaurantId)
 
   const handleLogout = () => {
+    logoutRemote()
     clearSession()
     router.push("/login")
   }
@@ -215,6 +217,13 @@ export default function Sidebar() {
 
       <Modal open={moreOpen} onClose={() => setMoreOpen(false)} title={userName || "Cuenta"} subtitle="Administrador" size="sm">
         <div className="flex flex-col gap-1 px-3 pb-4">
+          <Link
+            href="/reports"
+            onClick={() => setMoreOpen(false)}
+            className="flex h-12 items-center gap-3 rounded-md px-3 text-base font-semibold hover:bg-surface-2"
+          >
+            <BarChart3 size={20} className="text-soft" /> Reportes
+          </Link>
           <Link
             href="/employees"
             onClick={() => setMoreOpen(false)}

@@ -1,6 +1,9 @@
 import { Router } from "express"
 import rateLimit from "express-rate-limit"
-import { login, createEmployee, listUsers, deleteUser, changeOwnPassword, resetEmployeePassword } from "../controllers/auth.controller"
+import {
+  login, createEmployee, listUsers, deleteUser, changeOwnPassword, resetEmployeePassword,
+  logout, logoutAll, mySessions, closeEmployeeSessions,
+} from "../controllers/auth.controller"
 import { authMiddleware, adminOnly } from "../middlewares/auth.middleware"
 import { sameRestaurant } from "../middlewares/tenant.middleware"
 
@@ -26,6 +29,10 @@ const passwordLimiter = rateLimit({
 })
 
 router.post("/login", loginLimiter, login)
+router.post("/logout", authMiddleware, logout)
+router.post("/logout-all", authMiddleware, logoutAll)
+router.get("/sessions", authMiddleware, mySessions)
+router.delete("/users/:userId/sessions", authMiddleware, adminOnly, closeEmployeeSessions)
 router.patch("/password", passwordLimiter, authMiddleware, changeOwnPassword)
 router.patch("/users/:userId/password", authMiddleware, adminOnly, resetEmployeePassword)
 router.post("/employees", authMiddleware, adminOnly, createEmployee)
