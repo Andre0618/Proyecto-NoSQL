@@ -85,3 +85,19 @@ export const CloseOrderSchema = z.object({
 export const CloseDaySchema = z.object({
   restaurantId: objectId,
 })
+
+// Comanda en curso (borrador en Redis): hasta 60 renglones; los repetidos se juntan al guardar
+export const ComandaSchema = z.object({
+  items: z.array(z.object({
+    productId: objectId,
+    quantity: z.number().int().min(1).max(1000),
+  })).max(60),
+})
+
+// Rango de fechas de los reportes: días calendario de Colombia, AAAA-MM-DD, ambos extremos incluidos
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha inválida (AAAA-MM-DD)")
+export const ReportQuerySchema = z.object({
+  from: day.optional(),
+  to: day.optional(),
+  categoryId: objectId.optional(),
+})

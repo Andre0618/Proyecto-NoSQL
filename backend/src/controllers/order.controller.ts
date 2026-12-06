@@ -1,5 +1,5 @@
 import { Request, Response } from "express"
-import { prisma, runTx, type Tx } from "../lib/prisma"
+import { prisma, runTx } from "../lib/prisma"
 import { CreateOrderSchema, AddItemSchema, CloseOrderSchema } from "../lib/validators"
 import { asyncHandler } from "../lib/asyncHandler"
 import { BusinessError, HTTP } from "../lib/errors"
@@ -7,19 +7,9 @@ import { getOpenPeriod, closedSince } from "../lib/period"
 import { audit } from "../lib/audit"
 import { lockClose } from "../lib/locks"
 import { getTenantConfig } from "../lib/tenantConfig"
-
-// 5 s se quedan cortos cuando la base está en otra región
-const TX = { timeout: 20_000, maxWait: 10_000 }
-
-// Toma la orden (la bloquea hasta terminar la transacción) solo si sigue abierta. Si otra petición la cerró o
-// la canceló un instante antes, esta falla en vez de repetir el efecto (devolver el stock dos veces, etc.).
-const lockOpenOrder = async (tx: Tx, id: string) => {
-  const taken = await tx.order.updateMany({
-    where: { id, status: "ABIERTA" },
-    data: { total: { increment: 0 } },
-  })
-  if (taken.count === 0) throw new BusinessError("ORDER_NOT_OPEN")
-}
+import { withTableLock } from "../lib/resourceLock"
+import { clearDraftQuietly } from "../lib/comandaDraft"
+import { TX, lockOpenOrder, addItemsToOpenOrder } from "../services/order.service"
 
 export const createOrder = asyncHandler(async (req: Request, res: Response) => {
   const data = CreateOrderSchema.parse(req.body)
@@ -36,25 +26,33 @@ export const createOrder = asyncHandler(async (req: Request, res: Response) => {
     }
   }
 
-  if (data.tableId) {
-    const open = await prisma.order.findFirst({
-      where: { tableId: data.tableId, restaurantId: data.restaurantId, status: "ABIERTA" },
-      include: { items: { include: { product: true } } },
+  // con el bloqueo de la mesa, dos meseros que la abren a la vez no crean dos órdenes abiertas
+  const run = async () => {
+    if (data.tableId) {
+      const open = await prisma.order.findFirst({
+        where: { tableId: data.tableId, restaurantId: data.restaurantId, status: "ABIERTA" },
+        include: { items: { include: { product: true } } },
+      })
+      if (open) return { order: open, created: false }
+    }
+
+    const order = await prisma.order.create({
+      data: {
+        tableId: data.tableId ?? null,
+        restaurantId: data.restaurantId,
+        userId,
+        total: 0,
+        status: "ABIERTA",
+      },
     })
-    if (open) return res.status(HTTP.OK).json(open)
+    return { order, created: true }
   }
 
-  const order = await prisma.order.create({
-    data: {
-      tableId: data.tableId ?? null,
-      restaurantId: data.restaurantId,
-      userId,
-      total: 0,
-      status: "ABIERTA",
-    },
-  })
+  const { order, created } = data.tableId
+    ? await withTableLock(data.restaurantId, { tableId: data.tableId }, run)
+    : await run()
 
-  return res.status(HTTP.CREATED).json(order)
+  return res.status(created ? HTTP.CREATED : HTTP.OK).json(order)
 })
 
 export const getOrderById = asyncHandler(async (req: Request, res: Response) => {
@@ -96,48 +94,9 @@ export const addItemToOrder = asyncHandler(async (req: Request, res: Response) =
   }
   if (order.status !== "ABIERTA") throw new BusinessError("ORDER_NOT_OPEN")
 
-  const item = await runTx(async (tx) => {
-    await lockOpenOrder(tx, id)
-
-    const product = await tx.product.findUnique({ where: { id: productId } })
-    if (!product) throw new BusinessError("PRODUCT_NOT_FOUND")
-    if (product.restaurantId !== order.restaurantId) {
-      throw new BusinessError("PRODUCT_FOREIGN")
-    }
-
-    // descuento atómico: si dos meseros piden lo último, solo uno lo consigue
-    const decremented = await tx.product.updateMany({
-      where: { id: productId, stock: { gte: quantity } },
-      data: { stock: { decrement: quantity } },
-    })
-    if (decremented.count === 0) {
-      const current = await tx.product.findUnique({ where: { id: productId }, select: { stock: true } })
-      throw new BusinessError("INSUFFICIENT_STOCK", { available: current?.stock ?? 0 })
-    }
-
-    const existing = await tx.orderItem.findFirst({ where: { orderId: id, productId } })
-
-    const saved = existing
-      ? await tx.orderItem.update({
-          where: { id: existing.id },
-          data: { quantity: { increment: quantity } },
-          include: { product: true },
-        })
-      : await tx.orderItem.create({
-          data: { orderId: id, productId, quantity, unitPrice: product.price },
-          include: { product: true },
-        })
-
-    const allItems = await tx.orderItem.findMany({ where: { orderId: id } })
-    const total = allItems.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0)
-    await tx.order.update({ where: { id }, data: { total } })
-
-    if (order.tableId) {
-      await tx.table.update({ where: { id: order.tableId }, data: { status: "OCUPADA" } })
-    }
-
-    return saved
-  }, TX)
+  const [item] = await withTableLock(order.restaurantId, { tableId: order.tableId, orderId: id }, () =>
+    addItemsToOpenOrder(id, order.restaurantId, order.tableId, [{ productId, quantity }])
+  )
 
   return res.status(HTTP.CREATED).json(item)
 })
@@ -156,7 +115,7 @@ export const closeOrder = asyncHandler(async (req: Request, res: Response) => {
 
   const existing = await prisma.order.findUnique({
     where: { id },
-    select: { restaurantId: true, status: true, _count: { select: { items: true } } },
+    select: { restaurantId: true, tableId: true, status: true, _count: { select: { items: true } } },
   })
   if (!existing) throw new BusinessError("ORDER_NOT_FOUND")
   if (existing.restaurantId !== req.user?.restaurantId) {
@@ -165,7 +124,7 @@ export const closeOrder = asyncHandler(async (req: Request, res: Response) => {
   if (existing.status !== "ABIERTA") throw new BusinessError("ORDER_NOT_OPEN")
   if (existing._count.items === 0) throw new BusinessError("ORDER_EMPTY")
 
-  const order = await runTx(async (tx) => {
+  const order = await withTableLock(existing.restaurantId, { tableId: existing.tableId, orderId: id }, () => runTx(async (tx) => {
     // espera a que termine un cierre de día en curso; así closedAt siempre cae en el periodo correcto
     await lockClose(tx, existing.restaurantId, "shared")
 
@@ -195,8 +154,9 @@ export const closeOrder = asyncHandler(async (req: Request, res: Response) => {
       })
     }
     return updated
-  }, TX)
+  }, TX))
 
+  await clearDraftQuietly(existing.restaurantId, existing.tableId)
   return res.json(order)
 })
 
@@ -213,7 +173,7 @@ export const cancelOrder = asyncHandler(async (req: Request, res: Response) => {
   }
   if (order.status !== "ABIERTA") throw new BusinessError("ORDER_NOT_OPEN")
 
-  const restocked = await runTx(async (tx) => {
+  const restocked = await withTableLock(order.restaurantId, { tableId: order.tableId, orderId: id }, () => runTx(async (tx) => {
     await lockOpenOrder(tx, id)
     await tx.order.update({ where: { id }, data: { status: "CANCELADA" } })
 
@@ -234,8 +194,9 @@ export const cancelOrder = asyncHandler(async (req: Request, res: Response) => {
       await tx.table.update({ where: { id: order.tableId }, data: { status: "DISPONIBLE" } })
     }
     return items.length
-  }, TX)
+  }, TX))
 
+  await clearDraftQuietly(order.restaurantId, order.tableId)
   audit(req, "order.cancel", { orderId: id, items: restocked })
   return res.json({ message: "Orden cancelada" })
 })
@@ -253,7 +214,7 @@ export const removeItemFromOrder = asyncHandler(async (req: Request, res: Respon
   }
   if (item.order.status !== "ABIERTA") throw new BusinessError("ORDER_NOT_OPEN")
 
-  await runTx(async (tx) => {
+  await withTableLock(item.order.restaurantId, { tableId: item.order.tableId, orderId: item.orderId }, () => runTx(async (tx) => {
     await lockOpenOrder(tx, item.orderId)
 
     // se vuelve a leer con la orden bloqueada: si otro ya lo quitó, no se devuelve el stock otra vez
@@ -273,7 +234,7 @@ export const removeItemFromOrder = asyncHandler(async (req: Request, res: Respon
     if (allItems.length === 0 && item.order.tableId) {
       await tx.table.update({ where: { id: item.order.tableId }, data: { status: "DISPONIBLE" } })
     }
-  }, TX)
+  }, TX))
 
   return res.json({ message: "Ítem eliminado" })
 })

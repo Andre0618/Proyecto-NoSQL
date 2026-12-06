@@ -82,6 +82,19 @@ export const endSession = () => {
   clearSession()
 }
 
+// Avisa al servidor para que revoque el token (queda en la lista de revocados de Redis). Se manda con fetch y
+// no con axios: así una respuesta 401 no dispara el aviso de "sesión vencida" mientras ya se está saliendo.
+export const logoutRemote = () => {
+  const token = getToken()
+  if (!token) return
+  const base = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api/"
+  fetch(`${base.replace(/\/?$/, "/")}auth/logout`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    keepalive: true,
+  }).catch(() => { /* si no hay red, el token igual vence solo */ })
+}
+
 export const authHeaders = () => {
   const token = getToken()
   return token ? { Authorization: `Bearer ${token}` } : {}

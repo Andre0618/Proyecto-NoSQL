@@ -18,6 +18,8 @@ export const env = {
   jwtSecret: process.env.JWT_SECRET as string,
   databaseUrl: process.env.MONGODB_URL as string,
   port: Number(process.env.PORT ?? 3001),
+  // Redis: sesiones, intentos de login, bloqueos de mesa y comandas en curso
+  redisUrl: process.env.REDIS_URL ?? "redis://localhost:6379",
   nodeEnv: process.env.NODE_ENV ?? "development",
   frontendUrl: process.env.FRONTEND_URL,
   // orígenes extra, por ejemplo la IP local para probar desde el celular

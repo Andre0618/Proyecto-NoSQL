@@ -174,3 +174,40 @@ export type ApiError = {
   message: string
   issues?: Array<{ path: string; message: string }>
 }
+
+// ---- Reportes de ventas (backend/src/lib/reports.ts) ----
+
+export type ProductsSoldReport = {
+  from: string
+  to: string
+  categoryId: string | null
+  totals: { quantity: number; revenue: number }
+  categories: Array<{
+    categoryId: string
+    categoryName: string
+    quantity: number
+    revenue: number
+    products: Array<{ productId: string; productName: string; quantity: number; revenue: number }>
+  }>
+  byDay: Array<{ date: string; quantity: number; revenue: number }>
+}
+
+export type PaymentMethodReport = {
+  from: string
+  to: string
+  totals: { orders: number; sales: number; tips: number }
+  byMethod: Array<{ method: string; orders: number; sales: number; tips: number }>
+  byChannel: { efectivo: number; nequi: number; bancolombia: number }
+}
+
+export type SalesGroup = {
+  key: string
+  label: string
+  orders: number
+  sales: number
+  tips: number
+  platos: number
+  avgTicket: number
+}
+
+export type SalesGroupReport = { from: string; to: string; rows: SalesGroup[] }

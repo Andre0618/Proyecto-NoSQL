@@ -5,6 +5,7 @@ import cors from "cors"
 import helmet from "helmet"
 import rateLimit from "express-rate-limit"
 import { env } from "./lib/env"
+import { redis, waitForRedis } from "./lib/redis"
 import { errorHandler } from "./middlewares/error.middleware"
 import authRoutes from "./routes/auth.routes"
 import productRoutes from "./routes/product.routes"
@@ -15,6 +16,8 @@ import dailySummaryRoutes from "./routes/dailySummary.routes"
 import cashMovementRoutes from "./routes/cashMovement.routes"
 import employeePaymentRoutes from "./routes/employeePayment.routes"
 import tenantRoutes from "./routes/tenant.routes"
+import comandaRoutes from "./routes/comanda.routes"
+import reportRoutes from "./routes/report.routes"
 
 const app = express()
 
@@ -61,7 +64,7 @@ if (!env.isProd) {
 }
 
 app.get("/", (_req, res) => res.json({ status: "ok", message: "API funcionando" }))
-app.get("/health", (_req, res) => res.json({ status: "ok" }))
+app.get("/health", (_req, res) => res.json({ status: "ok", redis: redis.status === "ready" ? "ok" : "caído" }))
 
 app.use("/api/auth", authRoutes)
 app.use("/api/products", productRoutes)
@@ -72,12 +75,17 @@ app.use("/api/daily-summary", dailySummaryRoutes)
 app.use("/api/cash-movements", cashMovementRoutes)
 app.use("/api/employee-payments", employeePaymentRoutes)
 app.use("/api/tenant", tenantRoutes)
+app.use("/api/comandas", comandaRoutes)
+app.use("/api/reports", reportRoutes)
 
 // cualquier ruta que no exista responde en JSON, igual que el resto de errores
 app.use((_req, res) => sendError(res, "ROUTE_NOT_FOUND"))
 
 app.use(errorHandler)
 
-app.listen(env.port, () => {
-  console.log(`Servidor corriendo en puerto ${env.port}`)
+waitForRedis().then((ok) => {
+  if (!ok) console.warn("[redis] no respondió al arrancar: el servidor sigue, pero sesiones, bloqueos y comandas quedan sin Redis hasta que conecte.")
+  app.listen(env.port, () => {
+    console.log(`Servidor corriendo en puerto ${env.port}`)
+  })
 })

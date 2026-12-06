@@ -13,6 +13,7 @@ export const HTTP = {
   UNPROCESSABLE: 422,
   TOO_MANY_REQUESTS: 429,
   SERVER_ERROR: 500,
+  SERVICE_UNAVAILABLE: 503,
 } as const
 
 // Cada error tiene aquí su estado y su mensaje, y solo aquí. Un mismo error siempre responde igual.
@@ -55,10 +56,15 @@ const catalog = {
   IN_USE:              { status: HTTP.CONFLICT, message: "No se puede eliminar porque tiene registros asociados (por ejemplo, órdenes anteriores)." },
   ORDER_NOT_OPEN:      { status: HTTP.CONFLICT, message: "La orden ya está cerrada." },
   INSUFFICIENT_STOCK:  { status: HTTP.CONFLICT, message: "Stock insuficiente." },
+  TABLE_LOCKED:        { status: HTTP.CONFLICT, message: "Otra persona está operando esta mesa en este momento. Intenta de nuevo en unos segundos." },
+
+  // demasiados intentos
+  TOO_MANY_LOGIN_ATTEMPTS: { status: HTTP.TOO_MANY_REQUESTS, message: "Demasiados intentos fallidos. Intenta de nuevo más tarde." },
 
   // la petición es correcta pero no hay nada que hacer
   EMPTY_DAY:           { status: HTTP.UNPROCESSABLE, message: "No hay datos del día para cerrar." },
 
+  STORE_UNAVAILABLE:   { status: HTTP.SERVICE_UNAVAILABLE, message: "El servicio temporal (Redis) no está disponible. Intenta de nuevo en un momento." },
   PDF_FAILED:          { status: HTTP.SERVER_ERROR, message: "No se pudo generar el PDF." },
   INTERNAL:            { status: HTTP.SERVER_ERROR, message: "Error interno del servidor." },
 } as const satisfies Record<string, { status: number; message: string }>
