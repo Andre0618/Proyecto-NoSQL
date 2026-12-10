@@ -101,3 +101,40 @@ export const ReportQuerySchema = z.object({
   to: day.optional(),
   categoryId: objectId.optional(),
 })
+
+export const SupplierSchema = z.object({
+  name: z.string().min(2).max(120),
+  contactName: z.string().max(100).optional().nullable(),
+  phone: z.string().max(30).optional().nullable(),
+  email: z.string().email().optional().nullable(),
+  address: z.string().max(200).optional().nullable(),
+})
+
+export const PurchaseSchema = z.object({
+  supplierId: objectId,
+  items: z.array(z.object({
+    productId: objectId,
+    quantity: z.number().int().min(1).max(100000),
+    unitCost: z.number().positive().max(1000000000),
+    expirationDate: z.string().datetime().optional().nullable(),
+  })).min(1).refine(
+    (items) => new Set(items.map(item => item.productId)).size === items.length,
+    { message: "No puedes agregar el mismo producto dos veces en una compra" }
+  ),
+  paymentMethod: z.string().max(40).optional().nullable(),
+  notes: z.string().max(400).optional().nullable(),
+})
+
+export const InventoryWriteOffSchema = z.object({
+  productId: objectId,
+  lotId: objectId.optional().nullable(),
+  quantity: z.number().int().min(1).max(100000),
+  reason: z.enum([
+    "VENCIMIENTO",
+    "DAÑO",
+    "PERDIDA",
+    "OTRO",
+  ]),
+  notes: z.string().max(400).optional().nullable(),
+})
+

@@ -39,6 +39,11 @@ model Restaurant {
   dailySummaries   DailySummary[]
   cashMovements    CashMovement[]
   employeePayments EmployeePayment[]
+
+  suppliers        Supplier[]
+  purchases        Purchase[]
+  inventoryLots    InventoryLot[]
+  inventoryWriteOffs InventoryWriteOff[]
 }
 
 model User {
@@ -78,6 +83,7 @@ model Product {
   id           String     @id @default(auto()) @map("_id") @db.ObjectId
   name         String
   price        Float
+  costPrice    Float      @default(0)
   unit         String     @default("unidades")  // "kg", "litros", "unidades"
   stock        Int        @default(0)
   minStock     Int        @default(5)
@@ -88,6 +94,9 @@ model Product {
   createdAt    DateTime   @default(now())
 
   orderItems OrderItem[]
+  purchaseItems PurchaseItem[]
+  inventoryLots InventoryLot[]
+  inventoryWriteOffs InventoryWriteOff[]
 
   @@index([restaurantId])
   @@index([categoryId])
@@ -220,4 +229,93 @@ model EmployeePayment {
 
   @@index([restaurantId, createdAt])
   @@index([userId])
+}
+
+
+model Supplier {
+  id           String     @id @default(auto()) @map("_id") @db.ObjectId
+  name         String
+  contactName  String?
+  phone        String?
+  email        String?
+  address      String?
+  active       Boolean    @default(true)
+  restaurantId String     @db.ObjectId
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id])
+  purchases    Purchase[]
+  createdAt    DateTime   @default(now())
+
+  @@index([restaurantId])
+}
+
+model Purchase {
+  id           String        @id @default(auto()) @map("_id") @db.ObjectId
+  supplierId   String        @db.ObjectId
+  supplier     Supplier      @relation(fields: [supplierId], references: [id])
+  restaurantId String        @db.ObjectId
+  restaurant   Restaurant    @relation(fields: [restaurantId], references: [id])
+  total        Float         @default(0)
+  status       PurchaseStatus @default(REGISTRADA)
+  paymentMethod String?
+  notes        String?
+  items        PurchaseItem[]
+  inventoryLots InventoryLot[]
+  createdAt    DateTime      @default(now())
+
+  @@index([restaurantId, createdAt])
+  @@index([supplierId])
+}
+
+model PurchaseItem {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  purchaseId  String   @db.ObjectId
+  purchase    Purchase @relation(fields: [purchaseId], references: [id])
+  productId   String   @db.ObjectId
+  product     Product  @relation(fields: [productId], references: [id])
+  quantity    Int
+  unitCost    Float
+  subtotal    Float
+
+  @@index([purchaseId])
+  @@index([productId])
+}
+
+model InventoryLot {
+  id           String     @id @default(auto()) @map("_id") @db.ObjectId
+  productId    String     @db.ObjectId
+  product      Product    @relation(fields: [productId], references: [id])
+  restaurantId String     @db.ObjectId
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id])
+  purchaseId   String?    @db.ObjectId
+  purchase     Purchase?  @relation(fields: [purchaseId], references: [id])
+  initialQuantity Int
+  quantity     Int
+  expirationDate DateTime?
+  writeOffs      InventoryWriteOff[]
+  createdAt    DateTime   @default(now())
+
+  @@index([restaurantId, expirationDate])
+  @@index([productId])
+}
+
+model InventoryWriteOff {
+  id           String        @id @default(auto()) @map("_id") @db.ObjectId
+  productId    String        @db.ObjectId
+  product      Product       @relation(fields: [productId], references: [id])
+  restaurantId String        @db.ObjectId
+  restaurant   Restaurant    @relation(fields: [restaurantId], references: [id])
+  lotId        String?       @db.ObjectId
+  lot          InventoryLot? @relation(fields: [lotId], references: [id])
+  quantity     Int
+  reason       String
+  notes        String?
+  createdAt    DateTime      @default(now())
+
+  @@index([restaurantId, createdAt])
+  @@index([productId])
+}
+
+enum PurchaseStatus {
+  REGISTRADA
+  ANULADA
 }

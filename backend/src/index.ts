@@ -18,6 +18,9 @@ import employeePaymentRoutes from "./routes/employeePayment.routes"
 import tenantRoutes from "./routes/tenant.routes"
 import comandaRoutes from "./routes/comanda.routes"
 import reportRoutes from "./routes/report.routes"
+import supplierRoutes from "./routes/supplier.routes"
+import purchaseRoutes from "./routes/purchase.routes"
+import inventoryWriteOffRoutes from "./routes/inventoryWriteOff.routes"
 
 const app = express()
 
@@ -77,6 +80,9 @@ app.use("/api/employee-payments", employeePaymentRoutes)
 app.use("/api/tenant", tenantRoutes)
 app.use("/api/comandas", comandaRoutes)
 app.use("/api/reports", reportRoutes)
+app.use("/api/suppliers", supplierRoutes)
+app.use("/api/purchases", purchaseRoutes)
+app.use("/api/inventory-write-offs", inventoryWriteOffRoutes)
 
 // cualquier ruta que no exista responde en JSON, igual que el resto de errores
 app.use((_req, res) => sendError(res, "ROUTE_NOT_FOUND"))
