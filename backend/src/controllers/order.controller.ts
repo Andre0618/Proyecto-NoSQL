@@ -9,7 +9,14 @@ import { lockClose } from "../lib/locks"
 import { getTenantConfig } from "../lib/tenantConfig"
 import { withTableLock } from "../lib/resourceLock"
 import { clearDraftQuietly } from "../lib/comandaDraft"
-import { TX, lockOpenOrder, addItemsToOpenOrder } from "../services/order.service"
+import {
+  TX,
+  lockOpenOrder,
+  addItemsToOpenOrder,
+  restoreLotConsumptions,
+} from "../services/order.service"
+import { refreshInventoryAlerts } from "../services/inventoryAlerts.service"
+
 
 export const createOrder = asyncHandler(async (req: Request, res: Response) => {
   const data = CreateOrderSchema.parse(req.body)
@@ -181,10 +188,15 @@ export const cancelOrder = asyncHandler(async (req: Request, res: Response) => {
     // siempre en el mismo orden, para que dos cancelaciones a la vez no se bloqueen entre sí
     const items = await tx.orderItem.findMany({
       where: { orderId: id },
-      select: { productId: true, quantity: true },
+      select: { id: true, productId: true, quantity: true },
       orderBy: { productId: "asc" },
     })
+
     for (const item of items) {
+      // Recuperar las cantidades de sus lotes originales
+      await restoreLotConsumptions(tx, item.id)
+
+      // Recuperar las existencias generales
       await tx.product.update({
         where: { id: item.productId },
         data: { stock: { increment: item.quantity } },
@@ -196,7 +208,14 @@ export const cancelOrder = asyncHandler(async (req: Request, res: Response) => {
     return items.length
   }, TX))
 
-  await clearDraftQuietly(order.restaurantId, order.tableId)
+    await clearDraftQuietly(order.restaurantId, order.tableId)
+
+  try {
+    await refreshInventoryAlerts(order.restaurantId)
+  } catch (error) {
+    console.error("Error actualizando alertas después de cancelar la orden:", error)
+  }
+
   audit(req, "order.cancel", { orderId: id, items: restocked })
   return res.json({ message: "Orden cancelada" })
 })
@@ -218,14 +237,25 @@ export const removeItemFromOrder = asyncHandler(async (req: Request, res: Respon
     await lockOpenOrder(tx, item.orderId)
 
     // se vuelve a leer con la orden bloqueada: si otro ya lo quitó, no se devuelve el stock otra vez
-    const current = await tx.orderItem.findUnique({ where: { id: itemId }, select: { productId: true, quantity: true } })
+    const current = await tx.orderItem.findUnique({
+      where: { id: itemId },
+      select: { id: true, productId: true, quantity: true },
+    })
+
     if (!current) throw new BusinessError("RESOURCE_NOT_FOUND")
 
+    // Recuperar primero las cantidades de los lotes
+    await restoreLotConsumptions(tx, current.id)
+
+    // Eliminar el producto de la orden
     await tx.orderItem.delete({ where: { id: itemId } })
+
+    // Devolver las existencias generales
     await tx.product.update({
       where: { id: current.productId },
       data: { stock: { increment: current.quantity } },
     })
+
     const allItems = await tx.orderItem.findMany({ where: { orderId: item.orderId } })
     const total = allItems.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0)
     await tx.order.update({ where: { id: item.orderId }, data: { total } })
@@ -234,7 +264,16 @@ export const removeItemFromOrder = asyncHandler(async (req: Request, res: Respon
     if (allItems.length === 0 && item.order.tableId) {
       await tx.table.update({ where: { id: item.order.tableId }, data: { status: "DISPONIBLE" } })
     }
-  }, TX))
+      }, TX))
+
+  try {
+    await refreshInventoryAlerts(item.order.restaurantId)
+  } catch (error) {
+    console.error(
+      "Error actualizando alertas después de eliminar el producto:",
+      error
+    )
+  }
 
   return res.json({ message: "Ítem eliminado" })
 })

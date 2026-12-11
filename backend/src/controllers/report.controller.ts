@@ -124,3 +124,175 @@ export const getSalesByTable = asyncHandler(async (req: Request, res: Response) 
 
   return res.json({ from, to, rows: salesByTable(orders, numbers) })
 })
+
+
+// ---------- REPORTES DE INVENTARIO ----------
+
+// 1. Inventario actual y productos por debajo del stock mínimo
+export const getInventoryReport = asyncHandler(async (req: Request, res: Response) => {
+  const restaurantId = restaurantOf(req)
+
+  const products = await prisma.product.findMany({
+    where: { restaurantId },
+    select: {
+      id: true,
+      name: true,
+      unit: true,
+      stock: true,
+      minStock: true,
+      costPrice: true,
+      category: {
+        select: { name: true },
+      },
+    },
+    orderBy: { name: "asc" },
+  })
+
+  const items = products.map(product => ({
+    id: product.id,
+    name: product.name,
+    category: product.category.name,
+    unit: product.unit,
+    stock: product.stock,
+    minStock: product.minStock,
+    costPrice: product.costPrice,
+    status:
+      product.stock <= 0
+        ? "AGOTADO"
+        : product.stock <= product.minStock
+          ? "STOCK_BAJO"
+          : "NORMAL",
+  }))
+
+  return res.json({
+    totalProducts: items.length,
+    lowStock: items.filter(p => p.status === "STOCK_BAJO").length,
+    outOfStock: items.filter(p => p.status === "AGOTADO").length,
+    items,
+  })
+})
+
+
+// 2. Costo total del inventario
+export const getInventoryCostReport = asyncHandler(async (req: Request, res: Response) => {
+  const restaurantId = restaurantOf(req)
+
+  const products = await prisma.product.findMany({
+    where: { restaurantId },
+    select: {
+      id: true,
+      name: true,
+      unit: true,
+      stock: true,
+      costPrice: true,
+    },
+    orderBy: { name: "asc" },
+  })
+
+  const items = products.map(product => ({
+    id: product.id,
+    name: product.name,
+    unit: product.unit,
+    quantity: product.stock,
+    unitCost: product.costPrice,
+    totalCost: product.stock * product.costPrice,
+  }))
+
+  const totalInventoryCost = items.reduce(
+    (sum, item) => sum + item.totalCost,
+    0
+  )
+
+  return res.json({
+    totalInventoryCost,
+    totalProducts: items.length,
+    items,
+  })
+})
+
+
+// 3. Productos próximos a vencer e historial de bajas
+export const getExpirationAndWriteOffReport = asyncHandler(async (req: Request, res: Response) => {
+  const restaurantId = restaurantOf(req)
+
+  const daysParam = req.query.days
+  const days = daysParam === undefined ? 7 : Number(daysParam)
+
+  if (
+    typeof daysParam !== "undefined" &&
+    (typeof daysParam !== "string" ||
+      !/^\d+$/.test(daysParam))
+  ) {
+    throw new BusinessError("VALIDATION_ERROR", {
+      message: "Los días deben ser un número entero.",
+    })
+  }
+
+  if (!Number.isInteger(days) || days < 1 || days > 90) {
+    throw new BusinessError("VALIDATION_ERROR", {
+      message: "El rango debe estar entre 1 y 90 días.",
+    })
+  }
+
+  const now = new Date()
+  const until = new Date(now)
+  until.setDate(until.getDate() + days)
+
+  const [expiringLots, writeOffs] = await Promise.all([
+    prisma.inventoryLot.findMany({
+      where: {
+        restaurantId,
+        quantity: { gt: 0 },
+        expirationDate: {
+          gte: now,
+          lte: until,
+        },
+      },
+      include: {
+        product: {
+          select: {
+            id: true,
+            name: true,
+            unit: true,
+          },
+        },
+      },
+      orderBy: { expirationDate: "asc" },
+    }),
+
+    prisma.inventoryWriteOff.findMany({
+      where: { restaurantId },
+      include: {
+        product: {
+          select: {
+            id: true,
+            name: true,
+            unit: true,
+          },
+        },
+        lot: true,
+      },
+      orderBy: { createdAt: "desc" },
+    }),
+  ])
+
+  return res.json({
+    days,
+    expiringLots: expiringLots.map(lot => ({
+      lotId: lot.id,
+      productId: lot.productId,
+      productName: lot.product.name,
+      unit: lot.product.unit,
+      quantity: lot.quantity,
+      expirationDate: lot.expirationDate,
+      daysRemaining: Math.ceil(
+        (lot.expirationDate!.getTime() - now.getTime()) /
+          (1000 * 60 * 60 * 24)
+      ),
+    })),
+    writeOffs,
+    totalExpiringLots: expiringLots.length,
+    totalWriteOffs: writeOffs.length,
+  })
+})
+

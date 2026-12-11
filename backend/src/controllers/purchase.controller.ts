@@ -4,6 +4,7 @@ import { PurchaseSchema } from "../lib/validators"
 import { asyncHandler } from "../lib/asyncHandler"
 import { HTTP } from "../lib/errors"
 import { audit } from "../lib/audit"
+import { refreshInventoryAlerts } from "../services/inventoryAlerts.service"
 
 export const getPurchases = asyncHandler(async (req: Request, res: Response) => {
   const restaurantId = req.user?.restaurantId
@@ -134,6 +135,15 @@ export const createPurchase = asyncHandler(async (req: Request, res: Response) =
       },
     })
   })
+
+    try {
+    await refreshInventoryAlerts(restaurantId)
+  } catch (error) {
+    console.error(
+      "[inventory] No se pudieron actualizar las alertas después de la compra:",
+      error
+    )
+  }
 
   audit(req, "purchase.create", {
     purchaseId: purchase.id,

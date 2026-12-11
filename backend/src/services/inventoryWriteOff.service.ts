@@ -1,5 +1,7 @@
+
 import { runTx, type Tx } from "../lib/prisma"
 import { BusinessError } from "../lib/errors"
+import { refreshInventoryAlerts } from "./inventoryAlerts.service"
 
 export const TX = { timeout: 20_000, maxWait: 10_000 }
 
@@ -12,8 +14,8 @@ export type NewWriteOff = {
   notes?: string | null
 }
 
-export const createInventoryWriteOff = (data: NewWriteOff) =>
-  runTx(async (tx: Tx) => {
+export const createInventoryWriteOff = async (data: NewWriteOff) => {
+  const writeOff = await runTx(async (tx: Tx) => {
     const product = await tx.product.findUnique({
       where: { id: data.productId },
     })
@@ -94,3 +96,13 @@ export const createInventoryWriteOff = (data: NewWriteOff) =>
       },
     })
   }, TX)
+
+  // Actualizar alertas después de confirmar la baja.
+  try {
+    await refreshInventoryAlerts(data.restaurantId)
+  } catch (error) {
+    console.error("[inventory] No se pudieron actualizar las alertas:", error)
+  }
+
+  return writeOff
+}

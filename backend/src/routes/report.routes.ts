@@ -1,7 +1,16 @@
 import { Router } from "express"
-import { getProductsSold, getSalesByPaymentMethod, getSalesByEmployee, getSalesByTable } from "../controllers/report.controller"
+import {
+  getProductsSold,
+  getSalesByPaymentMethod,
+  getSalesByEmployee,
+  getSalesByTable,
+  getInventoryReport,
+  getInventoryCostReport,
+  getExpirationAndWriteOffReport,
+} from "../controllers/report.controller"
 import { authMiddleware, adminOnly } from "../middlewares/auth.middleware"
 import { sameRestaurant } from "../middlewares/tenant.middleware"
+import { getInventoryAlertsController } from "../controllers/inventoryAlerts.controller"
 
 const router = Router()
 
@@ -11,5 +20,21 @@ router.get("/products-sold/:restaurantId", authMiddleware, adminOnly, sameRestau
 router.get("/payment-methods/:restaurantId", authMiddleware, adminOnly, sameRestaurant, getSalesByPaymentMethod)
 router.get("/by-employee/:restaurantId", authMiddleware, adminOnly, sameRestaurant, getSalesByEmployee)
 router.get("/by-table/:restaurantId", authMiddleware, adminOnly, sameRestaurant, getSalesByTable)
+
+
+// Reportes de inventario
+router.get("/inventory/:restaurantId", authMiddleware, adminOnly, sameRestaurant, getInventoryReport)
+
+router.get("/inventory-cost/:restaurantId", authMiddleware, adminOnly, sameRestaurant, getInventoryCostReport)
+
+router.get("/expiration-writeoffs/:restaurantId", authMiddleware, adminOnly, sameRestaurant, getExpirationAndWriteOffReport)
+// Alertas temporales de inventario mediante Redis
+router.get(
+  "/inventory-alerts/:restaurantId",
+  authMiddleware,
+  adminOnly,
+  sameRestaurant,
+  getInventoryAlertsController
+)
 
 export default router

@@ -162,6 +162,8 @@ model OrderItem {
   orderId   String @db.ObjectId
   order     Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
 
+  lotConsumptions LotConsumption[]
+
   @@index([orderId])
   @@index([productId])
 }
@@ -292,7 +294,9 @@ model InventoryLot {
   quantity     Int
   expirationDate DateTime?
   writeOffs      InventoryWriteOff[]
+  consumptions LotConsumption[]
   createdAt    DateTime   @default(now())
+  
 
   @@index([restaurantId, expirationDate])
   @@index([productId])
@@ -318,4 +322,19 @@ model InventoryWriteOff {
 enum PurchaseStatus {
   REGISTRADA
   ANULADA
+}
+
+model LotConsumption {
+  id          String      @id @default(auto()) @map("_id") @db.ObjectId
+  orderItemId String      @db.ObjectId
+  orderItem   OrderItem   @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+
+  lotId       String      @db.ObjectId
+  lot         InventoryLot @relation(fields: [lotId], references: [id])
+
+  quantity    Int
+  createdAt   DateTime    @default(now())
+
+  @@index([orderItemId])
+  @@index([lotId])
 }
