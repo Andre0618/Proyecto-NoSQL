@@ -10,19 +10,11 @@ import { authHeaders } from "@/lib/auth"
 import { Modal } from "@/components/ui/modal"
 import { Button } from "@/components/ui/button"
 import { useToast } from "@/components/ui/toast"
+import { triggerBlobDownload } from "@/lib/download"
 
 type CloseState = "idle" | "loading" | "success" | "error"
 
 export const OPEN_CLOSE_DAY_EVENT = "open-close-day"
-
-const triggerBlobDownload = (blob: Blob, filename: string) => {
-  const url = URL.createObjectURL(blob)
-  const anchor = document.createElement("a")
-  anchor.href = url
-  anchor.download = filename
-  anchor.click()
-  URL.revokeObjectURL(url)
-}
 
 const todayStamp = () => new Date().toLocaleDateString("es-CO").replace(/\//g, "-")
 
@@ -39,6 +31,9 @@ export function useDayActions(restaurantId: string) {
   // hasta dónde llega el reporte descargado; con eso se ofrece reiniciar
   const [reportUntil, setReportUntil] = useState<string | null>(null)
   const [resetting, setResetting] = useState(false)
+  // permiso de un solo uso que entrega el respaldo; sin él el servidor no borra
+  const [resetToken, setResetToken] = useState<string | null>(null)
+  const [backingUp, setBackingUp] = useState(false)
 
   const openClose = useCallback(() => setShowClose(true), [])
   const openPdf = useCallback(() => setShowPdf(true), [])
@@ -103,16 +98,46 @@ export function useDayActions(restaurantId: string) {
     }
   }
 
-  // borra solo lo que trae el PDF, no lo posterior al último cierre
+  const closeReset = () => {
+    setReportUntil(null)
+    setResetToken(null)
+  }
+
+  // paso 1: copia completa (incluye el detalle de cada orden, que el PDF no trae)
+  const handleBackup = async () => {
+    if (!restaurantId || !reportUntil || backingUp) return
+    setBackingUp(true)
+    try {
+      const res = await api.get(`/daily-summary/backup/${restaurantId}`, {
+        headers: authHeaders(),
+        responseType: "blob",
+      })
+      if (String(res.headers["x-report-until"]) !== reportUntil) {
+        closeReset()
+        toast.error("Hubo un cierre nuevo después de descargar el PDF. Descárgalo otra vez.")
+        return
+      }
+      triggerBlobDownload(new Blob([res.data], { type: "application/json" }), `respaldo-${todayStamp()}.json`)
+      setResetToken(String(res.headers["x-reset-token"]))
+    } catch (err) {
+      toast.error(apiMessage(err, "No se pudo generar el respaldo."))
+    } finally {
+      setBackingUp(false)
+    }
+  }
+
+  // paso 2: borra solo lo que trae el respaldo, no lo posterior al último cierre
   const handleReset = async () => {
-    if (!restaurantId || !reportUntil || resetting) return
+    if (!restaurantId || !resetToken || resetting) return
     setResetting(true)
     try {
-      await api.delete(`/daily-summary/${restaurantId}`, { headers: authHeaders(), params: { until: reportUntil } })
-      setReportUntil(null)
-      toast.success("Historial reiniciado. El reporte quedó en tus descargas.")
+      await api.delete(`/daily-summary/${restaurantId}`, { headers: authHeaders(), params: { token: resetToken } })
+      closeReset()
+      toast.success("Historial reiniciado. El reporte y el respaldo quedaron en tus descargas.")
       window.dispatchEvent(new Event("day-closed"))
     } catch (err) {
+      // el permiso sirve una sola vez: para reintentar hay que respaldar otra vez
+      setResetToken(null)
       toast.error(apiMessage(err, "No se pudo reiniciar el historial. El reporte sí se descargó."))
     } finally {
       setResetting(false)
@@ -181,7 +206,7 @@ export function useDayActions(restaurantId: string) {
             Se descarga un PDF con todos los cierres guardados y el detalle de compras, gastos, sueldos y propinas.
           </p>
           <p className="rounded-md bg-warn/10 px-3 py-2.5 text-sm text-warn">
-            Después te preguntamos si quieres reiniciar el historial. El PDF será el único respaldo.
+            Después te preguntamos si quieres reiniciar el historial; antes de borrar se descarga un respaldo completo.
           </p>
           <div className="flex gap-2.5">
             <Button variant="secondary" className="flex-1" onClick={() => setShowPdf(false)}>Cancelar</Button>
@@ -192,24 +217,36 @@ export function useDayActions(restaurantId: string) {
 
       <Modal
         open={reportUntil !== null}
-        onClose={() => setReportUntil(null)}
+        onClose={closeReset}
         title="¿Reiniciar el historial?"
         size="sm"
-        dismissible={!resetting}
+        dismissible={!resetting && !backingUp}
       >
         <div className="flex flex-col gap-4 px-5 pb-5 sm:px-6 sm:pb-6">
-          <p className="text-[15px] leading-relaxed text-soft">
-            Revisa que el PDF esté en tus descargas y que abra bien. Si continúas se borra todo lo que contiene:
-            los cierres, las compras, los gastos, los pagos y las órdenes archivadas.{" "}
-            <strong className="font-semibold text-ink">No se puede deshacer.</strong>
-          </p>
+          {resetToken === null ? (
+            <p className="text-[15px] leading-relaxed text-soft">
+              Antes de borrar se descarga un respaldo completo (cierres, compras, gastos, pagos y el detalle de las órdenes archivadas).
+            </p>
+          ) : (
+            <p className="text-[15px] leading-relaxed text-soft">
+              Revisa que el PDF y el respaldo estén en tus descargas. Si continúas se borra todo lo que contienen,
+              incluidas las propinas que aún no se han entregado.{" "}
+              <strong className="font-semibold text-ink">No se puede deshacer.</strong>
+            </p>
+          )}
           <div className="flex gap-2.5">
-            <Button variant="secondary" className="flex-1" onClick={() => setReportUntil(null)} disabled={resetting}>
+            <Button variant="secondary" className="flex-1" onClick={closeReset} disabled={resetting || backingUp}>
               No, conservar
             </Button>
-            <Button variant="danger" className="flex-1" onClick={handleReset} loading={resetting}>
-              Sí, reiniciar
-            </Button>
+            {resetToken === null ? (
+              <Button variant="primary" className="flex-1" onClick={handleBackup} loading={backingUp}>
+                Descargar respaldo
+              </Button>
+            ) : (
+              <Button variant="danger" className="flex-1" onClick={handleReset} loading={resetting}>
+                Sí, reiniciar
+              </Button>
+            )}
           </div>
         </div>
       </Modal>

@@ -56,6 +56,8 @@ const catalog = {
   IN_USE:              { status: HTTP.CONFLICT, message: "No se puede eliminar porque tiene registros asociados (por ejemplo, órdenes anteriores)." },
   ORDER_NOT_OPEN:      { status: HTTP.CONFLICT, message: "La orden ya está cerrada." },
   INSUFFICIENT_STOCK:  { status: HTTP.CONFLICT, message: "Stock insuficiente." },
+  ALREADY_CLOSED:      { status: HTTP.CONFLICT, message: "Este registro ya entró en un cierre de caja y no se puede eliminar." },
+  RESET_EXPIRED:       { status: HTTP.CONFLICT, message: "El respaldo venció o hubo un cierre nuevo. Genera el respaldo otra vez antes de reiniciar." },
   TABLE_LOCKED:        { status: HTTP.CONFLICT, message: "Otra persona está operando esta mesa en este momento. Intenta de nuevo en unos segundos." },
 
   // demasiados intentos

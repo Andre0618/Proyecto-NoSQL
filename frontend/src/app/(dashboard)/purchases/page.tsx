@@ -8,7 +8,7 @@ import { useCurrentUser } from "@/lib/auth"
 import { apiMessage } from "@/lib/errors"
 import { cop, timeOfDay } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import type { CashMovement, Employee, EmployeePayment, MovementType } from "@/types/api"
+import type { CashMovement, Employee, EmployeePayment, MovementType, TipsReport } from "@/types/api"
 import TopBar from "@/components/ui/layout/TopBar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -74,10 +74,18 @@ export default function PurchasesPage() {
     setPeriodFrom(new Date(res.data.from).getTime())
   }, [restaurantId])
 
+  // cuánta propina se le debe a cada quien, para saber qué entregar
+  const [tipBalance, setTipBalance] = useState<Record<string, number>>({})
+  const fetchTips = useCallback(async () => {
+    const res = await api.get<TipsReport>(`/reports/tips/${restaurantId}`)
+    setTipBalance(Object.fromEntries(res.data.rows.map(r => [r.userId, r.saldo])))
+  }, [restaurantId])
+
   const fetchPayments = useCallback(async () => {
     const res = await api.get(`/employee-payments/${restaurantId}`)
     setPayments(res.data)
-  }, [restaurantId])
+    fetchTips().catch(() => {})
+  }, [restaurantId, fetchTips])
 
   useEffect(() => {
     if (!restaurantId || !token) return
@@ -144,13 +152,13 @@ export default function PurchasesPage() {
 
   const handlePagoSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    if (!selectedEmployee || !salary) return
+    if (!selectedEmployee || (!Number(salary) && !Number(tipPago))) return
     setSavingPayment(true)
     try {
       await api.post("/employee-payments", {
         userId: selectedEmployee,
         restaurantId,
-        salary: Number(salary),
+        salary: Number(salary || 0),
         tip: Number(tipPago || 0),
         paymentMethod: methodPago,
         notes: notesPago || null,
@@ -178,6 +186,7 @@ export default function PurchasesPage() {
       } else {
         await api.delete(`/employee-payments/${deleteTarget.id}`)
         setPayments(prev => prev.filter(p => p.id !== deleteTarget.id))
+        fetchTips().catch(() => {})
       }
       toast.success("Registro eliminado.")
     } catch (err) {
@@ -188,6 +197,7 @@ export default function PurchasesPage() {
     }
   }
 
+  const isOpen = (createdAt: string) => periodFrom !== null && new Date(createdAt).getTime() > periodFrom
   const movementsToday = periodFrom === null ? [] : movements.filter(m => new Date(m.createdAt).getTime() > periodFrom)
   const totalOf = (t: MovementType) => sum(movementsToday.filter(m => m.type === t), m => m.amount)
   const totalCompras = totalOf("COMPRA")
@@ -302,9 +312,12 @@ export default function PurchasesPage() {
                 </Select>
               </Field>
               <Field label="Pago del día ($)" hint={methodPago === "Efectivo" ? "Sale de la caja de hoy" : "Por transferencia: no sale de la caja"}>
-                <Input type="number" inputMode="numeric" min={0} value={salary} onChange={e => setSalary(e.target.value)} placeholder="0" required />
+                <Input type="number" inputMode="numeric" min={0} value={salary} onChange={e => setSalary(e.target.value)} placeholder="0" />
               </Field>
-              <Field label="Propina entregada ($)" hint="No cuenta como gasto">
+              <Field
+                label="Propina entregada ($)"
+                hint={selectedEmployee ? `Se le deben ${cop(Math.max(tipBalance[selectedEmployee] ?? 0, 0))} · no cuenta como gasto` : "No cuenta como gasto"}
+              >
                 <Input type="number" inputMode="numeric" min={0} value={tipPago} onChange={e => setTipPago(e.target.value)} placeholder="0" />
               </Field>
               <Field label="¿Cómo se le pagó?" className="sm:col-span-2">
@@ -317,7 +330,7 @@ export default function PurchasesPage() {
               <Field label="Notas (opcional)" className="sm:col-span-2">
                 <Input value={notesPago} onChange={e => setNotesPago(e.target.value)} placeholder="Observación" />
               </Field>
-              <Button type="submit" size="lg" loading={savingPayment} disabled={!selectedEmployee || !salary} className="sm:col-span-2">
+              <Button type="submit" size="lg" loading={savingPayment} disabled={!selectedEmployee || (!Number(salary) && !Number(tipPago))} className="sm:col-span-2">
                 {savingPayment ? "Guardando..." : "Registrar pago"}
               </Button>
             </form>
@@ -387,13 +400,17 @@ export default function PurchasesPage() {
                         <td className="py-3 pr-4 text-soft tnum">{timeOfDay(m.createdAt)}</td>
                         <td className="py-3 pr-4 text-right font-display font-bold tnum">{cop(m.amount)}</td>
                         <td className="py-1 text-right">
-                          <button
-                            onClick={() => setDeleteTarget({ kind: "movement", id: m.id, label: `"${m.concept}"` })}
-                            aria-label={`Eliminar ${m.concept}`}
-                            className="grid size-10 place-items-center rounded-md text-faint transition-colors hover:bg-bad/15 hover:text-bad"
-                          >
-                            <Trash2 size={16} />
-                          </button>
+                          {isOpen(m.createdAt) ? (
+                            <button
+                              onClick={() => setDeleteTarget({ kind: "movement", id: m.id, label: `"${m.concept}"` })}
+                              aria-label={`Eliminar ${m.concept}`}
+                              className="grid size-10 place-items-center rounded-md text-faint transition-colors hover:bg-bad/15 hover:text-bad"
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          ) : (
+                            <span className="text-xs text-faint">cerrado</span>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -412,13 +429,17 @@ export default function PurchasesPage() {
                       </p>
                     </div>
                     <span className="font-display font-bold tnum">{cop(m.amount)}</span>
-                    <button
-                      onClick={() => setDeleteTarget({ kind: "movement", id: m.id, label: `"${m.concept}"` })}
-                      aria-label={`Eliminar ${m.concept}`}
-                      className="grid size-10 place-items-center rounded-md text-faint hover:bg-bad/15 hover:text-bad"
-                    >
-                      <Trash2 size={16} />
-                    </button>
+                    {isOpen(m.createdAt) ? (
+                      <button
+                        onClick={() => setDeleteTarget({ kind: "movement", id: m.id, label: `"${m.concept}"` })}
+                        aria-label={`Eliminar ${m.concept}`}
+                        className="grid size-10 place-items-center rounded-md text-faint hover:bg-bad/15 hover:text-bad"
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    ) : (
+                      <span className="text-xs text-faint">cerrado</span>
+                    )}
                   </li>
                 ))}
               </ul>

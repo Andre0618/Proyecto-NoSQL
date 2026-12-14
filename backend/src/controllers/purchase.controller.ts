@@ -1,5 +1,7 @@
 import { Request, Response } from "express"
-import { prisma } from "../lib/prisma"
+import { prisma, runTx } from "../lib/prisma"
+import { lockClose } from "../lib/locks"
+import { invalidateFinance } from "../lib/financeCache"
 import { PurchaseSchema } from "../lib/validators"
 import { asyncHandler } from "../lib/asyncHandler"
 import { HTTP } from "../lib/errors"
@@ -68,7 +70,10 @@ export const createPurchase = asyncHandler(async (req: Request, res: Response) =
     0
   )
 
-  const purchase = await prisma.$transaction(async (tx) => {
+  const purchase = await runTx(async (tx) => {
+    // la compra sale de la caja: espera a un cierre en curso
+    await lockClose(tx, restaurantId, "shared")
+
     const newPurchase = await tx.purchase.create({
       data: {
         supplierId: data.supplierId,
@@ -144,6 +149,8 @@ export const createPurchase = asyncHandler(async (req: Request, res: Response) =
       error
     )
   }
+
+  await invalidateFinance(restaurantId)
 
   audit(req, "purchase.create", {
     purchaseId: purchase.id,

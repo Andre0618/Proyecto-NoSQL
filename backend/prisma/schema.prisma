@@ -30,6 +30,8 @@ model Restaurant {
   featureFlags Json @default("{}")
   // Contador que escriben el cobro y el cierre del día para serializarse (ver lib/locks.ts)
   lockVersion  Int  @default(0)
+  // Hora del último cierre del día: desde aquí se calcula el siguiente
+  lastCloseAt  DateTime?
 
   users      User[]
   categories Category[]

@@ -2,10 +2,12 @@ import { DailySummary } from "@prisma/client"
 import { prisma, runTx } from "../lib/prisma"
 import { colombiaDayStart } from "../lib/date"
 import { getOpenPeriod, closedSince } from "../lib/period"
+import { computeTotals, firstMoment, isEmptyPeriod } from "../lib/cashClose"
+import { invalidateFinance } from "../lib/financeCache"
+import { loadPeriodData } from "./periodData.service"
 import { BusinessError } from "../lib/errors"
 import { env } from "../lib/env"
 import { lockClose } from "../lib/locks"
-import { sumPayments } from "../lib/payments"
 
 export type CloseDayResult =
   | { kind: "created"; summary: DailySummary }
@@ -15,71 +17,36 @@ export type CloseDayResult =
 // de madrugada de un turno de ayer queda como el de ayer; si esa fecha ya tenía resumen, se le suma.
 // Las propinas van aparte: no cuentan como ingreso.
 export const closeDayForRestaurant = async (restaurantId: string): Promise<CloseDayResult> => {
-  return runTx(async (tx) => {
-    // dos cierres a la vez (doble clic, dos dispositivos) no se pisan: el segundo espera y ya no encuentra nada
+  const result = await runTx(async (tx) => {
+    // dos cierres a la vez (doble clic, dos dispositivos) no se pisan: el segundo espera y ya no encuentra nada.
+    // Cobros, movimientos y pagos toman el mismo candado, así que nada se cuela mientras se cierra.
     await lockClose(tx, restaurantId, "exclusive")
 
+    const closedAt = new Date()
     const { from } = await getOpenPeriod(restaurantId, tx)
-    const after = { gt: from }
+    const period = await loadPeriodData(tx, restaurantId, from, closedAt)
+    if (isEmptyPeriod(period)) throw new BusinessError("EMPTY_DAY")
 
-    const orders = await tx.order.findMany({
-      where: { restaurantId, ...closedSince(from) },
-      include: { items: { select: { quantity: true } } },
-    })
-
-    // en orden: MongoDB no admite operaciones concurrentes dentro de una misma transacción
-    const baseAgg    = await tx.cashMovement.aggregate({ where: { restaurantId, type: "BASE_CAJA", createdAt: after }, _sum: { amount: true } })
-    const gastosAgg  = await tx.cashMovement.aggregate({ where: { restaurantId, type: "GASTO", createdAt: after }, _sum: { amount: true } })
-    const comprasAgg = await tx.cashMovement.aggregate({ where: { restaurantId, type: "COMPRA", createdAt: after }, _sum: { amount: true } })
-    const gastosEfAgg  = await tx.cashMovement.aggregate({ where: { restaurantId, type: "GASTO", paymentMethod: "Efectivo", createdAt: after }, _sum: { amount: true } })
-    const comprasEfAgg = await tx.cashMovement.aggregate({ where: { restaurantId, type: "COMPRA", paymentMethod: "Efectivo", createdAt: after }, _sum: { amount: true } })
-    const pagosAgg   = await tx.employeePayment.aggregate({ where: { restaurantId, createdAt: after }, _sum: { salary: true, tip: true } })
-    const pagosEfAgg = await tx.employeePayment.aggregate({ where: { restaurantId, paymentMethod: "Efectivo", createdAt: after }, _sum: { salary: true, tip: true } })
-    const firstMovement = await tx.cashMovement.findFirst({ where: { restaurantId, createdAt: after }, orderBy: { createdAt: "asc" }, select: { createdAt: true } })
-    const firstPayment  = await tx.employeePayment.findFirst({ where: { restaurantId, createdAt: after }, orderBy: { createdAt: "asc" }, select: { createdAt: true } })
-
-    const baseCaja            = baseAgg._sum.amount ?? 0
-    const totalGastos         = gastosAgg._sum.amount ?? 0
-    const totalCompras        = comprasAgg._sum.amount ?? 0
-    const gastosEfectivo      = gastosEfAgg._sum.amount ?? 0
-    const comprasEfectivo     = comprasEfAgg._sum.amount ?? 0
-    const totalPagosEmpleados = pagosAgg._sum.salary ?? 0
-    const propinasEntregadas  = pagosAgg._sum.tip ?? 0
-    const sueldosEfectivo            = pagosEfAgg._sum.salary ?? 0
-    const propinasEntregadasEfectivo = pagosEfAgg._sum.tip ?? 0
-
-    const nothingToClose =
-      orders.length === 0 && baseCaja === 0 && totalGastos === 0 &&
-      totalCompras === 0 && totalPagosEmpleados === 0 && propinasEntregadas === 0
-    if (nothingToClose) throw new BusinessError("EMPTY_DAY")
-
-    const moments = [
-      ...orders.map(o => (o.closedAt ?? o.createdAt).getTime()),
-      firstMovement?.createdAt.getTime(),
-      firstPayment?.createdAt.getTime(),
-    ].filter((t): t is number => typeof t === "number")
-    const date = colombiaDayStart(new Date(moments.length ? Math.min(...moments) : Date.now()))
-
-    const porMedio = sumPayments(orders)
-    const ventas = orders.reduce((s, o) => s + o.total, 0)
+    const totals = computeTotals(period)
+    const date = colombiaDayStart(firstMoment(period) ?? closedAt)
 
     const data = {
-      totalIngresos: ventas + baseCaja - totalGastos - totalCompras - totalPagosEmpleados,
-      totalOrdenes:  orders.length,
-      totalPlatos:   orders.reduce((s, o) => s + o.items.reduce((q, i) => q + i.quantity, 0), 0),
-      totalPropinas: orders.reduce((s, o) => s + (o.tip ?? 0), 0),
-      efectivo:    porMedio.efectivo,
-      bancolombia: porMedio.bancolombia,
-      nequi:       porMedio.nequi,
-      totalGastos,
-      totalCompras,
-      gastosEfectivo,
-      comprasEfectivo,
-      totalPagosEmpleados,
-      propinasEntregadas,
-      sueldosEfectivo,
-      propinasEntregadasEfectivo,
-      baseCaja,
+      totalIngresos: totals.neto,
+      totalOrdenes:  totals.totalOrdenes,
+      totalPlatos:   totals.totalPlatos,
+      totalPropinas: totals.totalPropinas,
+      efectivo:      totals.efectivo,
+      bancolombia:   totals.bancolombia,
+      nequi:         totals.nequi,
+      totalGastos:   totals.totalGastos,
+      totalCompras:  totals.totalCompras,
+      gastosEfectivo:  totals.gastosEfectivo,
+      comprasEfectivo: totals.comprasEfectivo,
+      totalPagosEmpleados: totals.totalPagosEmpleados,
+      propinasEntregadas:  totals.propinasEntregadas,
+      sueldosEfectivo:     totals.sueldosEfectivo,
+      propinasEntregadasEfectivo: totals.propinasEntregadasEfectivo,
+      baseCaja:      totals.baseCaja,
     }
 
     const existing = await tx.dailySummary.findUnique({
@@ -90,37 +57,26 @@ export const closeDayForRestaurant = async (restaurantId: string): Promise<Close
       ? await tx.dailySummary.update({
           where: { id: existing.id },
           data: {
-            totalIngresos:       { increment: data.totalIngresos },
-            totalOrdenes:        { increment: data.totalOrdenes },
-            totalPlatos:         { increment: data.totalPlatos },
-            totalPropinas:       { increment: data.totalPropinas },
-            efectivo:            { increment: data.efectivo },
-            bancolombia:         { increment: data.bancolombia },
-            nequi:               { increment: data.nequi },
-            totalGastos:         { increment: data.totalGastos },
-            totalCompras:        { increment: data.totalCompras },
-            gastosEfectivo:      { increment: data.gastosEfectivo },
-            comprasEfectivo:     { increment: data.comprasEfectivo },
-            totalPagosEmpleados: { increment: data.totalPagosEmpleados },
-            propinasEntregadas:  { increment: data.propinasEntregadas },
-            sueldosEfectivo:     { increment: data.sueldosEfectivo },
-            propinasEntregadasEfectivo: { increment: data.propinasEntregadasEfectivo },
-            baseCaja:            { increment: data.baseCaja },
-            // hora del último cierre: desde aquí empieza el siguiente periodo
-            createdAt: new Date(),
+            ...Object.fromEntries(Object.entries(data).map(([key, value]) => [key, { increment: value }])),
+            // hora del último cierre de esta fecha
+            createdAt: closedAt,
           },
         })
-      : await tx.dailySummary.create({ data: { ...data, date, restaurantId } })
+      : await tx.dailySummary.create({ data: { ...data, date, restaurantId, createdAt: closedAt } })
 
-    if (orders.length > 0) {
-      await tx.order.updateMany({
-        where: { id: { in: orders.map(o => o.id) } },
-        data: { status: "ARCHIVADA" },
-      })
-    }
+    await tx.order.updateMany({
+      where: { restaurantId, ...closedSince(from, closedAt) },
+      data: { status: "ARCHIVADA" },
+    })
+
+    // desde aquí empieza el siguiente periodo
+    await tx.restaurant.update({ where: { id: restaurantId }, data: { lastCloseAt: closedAt }, select: { id: true } })
 
     return { kind: existing ? ("updated" as const) : ("created" as const), summary }
   }, { timeout: 30_000, maxWait: 10_000 })
+
+  await invalidateFinance(restaurantId)
+  return result
 }
 
 // Borra órdenes archivadas viejas; los cierres no se tocan. Sin la variable no hace nada.

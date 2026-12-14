@@ -76,9 +76,31 @@ Cada restaurante opera de forma completamente aislada (multi-tenant). Un emplead
 neto = ventas + base de caja − gastos − compras − sueldos
 ```
 
-Las propinas son del personal y no cuentan como ingreso: se guardan aparte (cobradas y entregadas) y el dashboard muestra cuánto falta por entregar. **El "día" es todo lo ocurrido desde el último cierre**, no el día del calendario: una venta de las 11:58 p. m. sigue contando después de medianoche hasta que se cierre el día, y el cierre queda con la fecha del primer movimiento. Si nunca se ha cerrado, cuenta desde el inicio de ayer. Al cerrar el día se guarda el resumen y el dashboard vuelve a cero. Si hubo más ventas después, al cerrar de nuevo el resumen se recalcula con todas las órdenes de hoy.
+Las propinas son del personal y no cuentan como ingreso: se guardan aparte (cobradas y entregadas) y el dashboard muestra cuánto falta por entregar. **El "día" es todo lo ocurrido desde el último cierre**, no el día del calendario: una venta de las 11:58 p. m. sigue contando después de medianoche hasta que se cierre el día, y el cierre queda con la fecha del primer movimiento. Si nunca se ha cerrado, cuenta todo lo registrado. La hora del último cierre se guarda en el restaurante, así que no se pierde al reiniciar el historial. Un movimiento o pago que ya entró en un cierre no se puede eliminar. Al cerrar el día se guarda el resumen y el dashboard vuelve a cero. Si hubo más ventas después, al cerrar de nuevo el resumen se recalcula con todas las órdenes de hoy.
 
-**Reiniciar el historial:** "Descargar PDF" genera el reporte y luego pregunta si borrar lo que contiene (cierres, compras, gastos, pagos y órdenes archivadas). Solo se borra lo registrado hasta el último cierre; lo posterior no se toca.
+**Reiniciar el historial:** "Descargar PDF" genera el reporte y luego pregunta si borrar lo que contiene (cierres, compras, gastos, pagos y órdenes archivadas). Antes de borrar se descarga un respaldo JSON completo, que entrega un permiso de un solo uso (15 minutos, guardado en Redis). Sin ese permiso, o si hubo un cierre nuevo, el servidor no borra. Solo se borra lo registrado hasta el último cierre; lo posterior no se toca.
+
+### Caja, cierres y propinas (API)
+
+| Ruta | Qué devuelve |
+|---|---|
+| `GET /api/dashboard/:restaurantId?period=week\|month` | Totales del periodo abierto, gráfica e historial. La cabecera `X-Cache` dice `HIT`, `MISS` u `OFF`; `cache=off` salta Redis |
+| `GET /api/reports/cash-close/:restaurantId?from=&to=` | Cierres con ingresos, compras, gastos, sueldos y neto, más lo que aún no se cierra |
+| `GET /api/reports/tips/:restaurantId?from=&to=` | Propinas cobradas, entregadas, pendientes y saldo por empleado |
+| `GET /api/daily-summary/pdf/close/:restaurantId/:summaryId` | PDF de un cierre del historial |
+| `GET /api/daily-summary/backup/:restaurantId` | Respaldo JSON y permiso de reinicio (cabecera `X-Reset-Token`) |
+| `DELETE /api/daily-summary/:restaurantId?token=` | Reinicia el historial con ese permiso |
+
+**Caché financiera.** Los totales del día (5 min) y el dashboard (60 s) se guardan en Redis. Cada cobro, movimiento, pago, compra, cierre o borrado sube la versión `finance:version:{restaurante}` y las entradas anteriores dejan de leerse. Si Redis no responde, todo se calcula desde la base.
+
+### Pruebas de rendimiento
+
+`backend/perf/benchmark.ts` compara PostgreSQL, MongoDB y MongoDB con Redis en cuatro casos (cuenta completa, órdenes por rango de fechas, cierre de caja y dashboard) y deja la tabla en `backend/perf/resultados.md`. Usa bases cuyo nombre contenga `perf`:
+
+```bash
+cd backend
+PERF_MONGODB_URL="mongodb+srv://.../restaurantos_perf" PERF_POSTGRES_URL="postgresql://.../restaurantos_perf" PERF_REDIS_URL="redis://localhost:6379" npm run perf
+```
 
 ---
 
@@ -197,6 +219,7 @@ Crea `backend/.env` (hay un ejemplo en `backend/.env.example`):
 MONGODB_URL=mongodb+srv://usuario:clave@cluster0.xxxxx.mongodb.net/restaurantos?retryWrites=true&w=majority
 JWT_SECRET=una-cadena-aleatoria-de-32-o-mas-caracteres
 PORT=3001
+REDIS_URL=redis://localhost:6379
 # Opcionales
 # CORS_ORIGINS=http://192.168.1.50:3000      # para probar desde el celular en la misma red
 # ARCHIVE_RETENTION_DAYS=60                  # borra órdenes archivadas viejas (los cierres se conservan)

@@ -21,6 +21,7 @@ import reportRoutes from "./routes/report.routes"
 import supplierRoutes from "./routes/supplier.routes"
 import purchaseRoutes from "./routes/purchase.routes"
 import inventoryWriteOffRoutes from "./routes/inventoryWriteOff.routes"
+import dashboardRoutes from "./routes/dashboard.routes"
 
 const app = express()
 
@@ -43,7 +44,7 @@ app.use(cors({
   },
   methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
   allowedHeaders: ["Content-Type", "Authorization"],
-  exposedHeaders: ["X-Report-Until", "Content-Disposition"],
+  exposedHeaders: ["X-Report-Until", "X-Reset-Token", "X-Cache", "Content-Disposition"],
   preflightContinue: false,
   optionsSuccessStatus: 204,
 }))
@@ -78,6 +79,7 @@ app.use("/api/daily-summary", dailySummaryRoutes)
 app.use("/api/cash-movements", cashMovementRoutes)
 app.use("/api/employee-payments", employeePaymentRoutes)
 app.use("/api/tenant", tenantRoutes)
+app.use("/api/dashboard", dashboardRoutes)
 app.use("/api/comandas", comandaRoutes)
 app.use("/api/reports", reportRoutes)
 app.use("/api/suppliers", supplierRoutes)

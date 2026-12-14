@@ -11,6 +11,7 @@
     "set-plan": "tsx scripts/set-plan.ts",
     "test": "tsx --test src/**/*.test.ts",
     "db:push": "prisma db push",
+    "perf": "tsx perf/benchmark.ts",
     "generate:legacy": "prisma generate --schema prisma/legacy-postgres.prisma",
     "migrate-data": "tsx scripts/migrate-postgres-to-mongo.ts"
   },

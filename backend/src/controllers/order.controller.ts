@@ -6,6 +6,8 @@ import { BusinessError, HTTP } from "../lib/errors"
 import { getOpenPeriod, closedSince } from "../lib/period"
 import { audit } from "../lib/audit"
 import { lockClose } from "../lib/locks"
+import { invalidateFinance } from "../lib/financeCache"
+import { getOpenTotals } from "../services/finance.service"
 import { getTenantConfig } from "../lib/tenantConfig"
 import { withTableLock } from "../lib/resourceLock"
 import { clearDraftQuietly } from "../lib/comandaDraft"
@@ -163,6 +165,7 @@ export const closeOrder = asyncHandler(async (req: Request, res: Response) => {
     return updated
   }, TX))
 
+  await invalidateFinance(existing.restaurantId)
   await clearDraftQuietly(existing.restaurantId, existing.tableId)
   return res.json(order)
 })
@@ -292,25 +295,18 @@ export const getOrderHistory = asyncHandler(async (req: Request, res: Response) 
 export const getDashboardStats = asyncHandler(async (req: Request, res: Response) => {
   const restaurantId = req.params.restaurantId as string
 
-  const { from, lastCloseAt } = await getOpenPeriod(restaurantId)
-  const ordersToday = await prisma.order.findMany({
-    where: { restaurantId, ...closedSince(from) },
-    include: { items: { select: { quantity: true } } },
-  })
-  const tables = await prisma.table.findMany({ where: { restaurantId } })
-
-  const totalIngresos = ordersToday.reduce((sum, o) => sum + o.total, 0)
-  const totalPropinas = ordersToday.reduce((sum, o) => sum + (o.tip ?? 0), 0)
+  const { value: totals } = await getOpenTotals(restaurantId)
+  const tables = await prisma.table.findMany({ where: { restaurantId }, select: { status: true } })
 
   return res.json({
-    totalIngresos,
-    totalPropinas,
-    totalRecibido: totalIngresos + totalPropinas,
-    totalPedidos:  ordersToday.length,
-    totalPlatos:   ordersToday.reduce((sum, o) => sum + o.items.reduce((s, i) => s + i.quantity, 0), 0),
+    totalIngresos: totals.ventas,
+    totalPropinas: totals.totalPropinas,
+    totalRecibido: totals.ventas + totals.totalPropinas,
+    totalPedidos:  totals.totalOrdenes,
+    totalPlatos:   totals.totalPlatos,
     mesasOcupadas: tables.filter(t => t.status === "OCUPADA").length,
     totalMesas:    tables.length,
-    periodStart:   from,
-    lastCloseAt,
+    periodStart:   totals.periodStart,
+    lastCloseAt:   totals.lastCloseAt,
   })
 })

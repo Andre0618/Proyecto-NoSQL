@@ -21,7 +21,7 @@ const soldBetween = (start: Date, end: Date) => ({
 })
 
 // from/to opcionales: sin ellos, los últimos 7 días contando hoy
-const parseRange = (query: unknown) => {
+export const parseRange = (query: unknown) => {
   const q = ReportQuerySchema.parse(query)
   const today = dayKey(new Date())
   const to = q.to ?? today
@@ -54,7 +54,7 @@ const loadOrders = async (restaurantId: string, start: Date, end: Date): Promise
   }))
 }
 
-const restaurantOf = (req: Request) => {
+export const restaurantOf = (req: Request) => {
   const id = req.user?.restaurantId
   if (!id) throw new BusinessError("UNAUTHENTICATED")
   return id

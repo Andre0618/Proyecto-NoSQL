@@ -1,6 +1,9 @@
 import { Request, Response } from "express";
 import { sendError } from "../lib/errors"
 import { prisma } from "../lib/prisma";
+import { objectId } from "../lib/validators"
+import { dayKey } from "../lib/reports"
+import { getTipsByEmployee } from "../services/tips.service"
 import PDFDocument from "pdfkit";
 
 const col = (v: number) => `$${v.toLocaleString("es-CO")}`
@@ -62,12 +65,16 @@ const drawFooter = (doc: PDFKit.PDFDocument) => {
   )
 }
 
-export const downloadTodayPDF = async (req: Request, res: Response) => {
+// El PDF de un cierre: el último o uno elegido del historial
+const sendClosePDF = async (
+  res: Response,
+  restaurantId: string,
+  where: { id?: string }
+) => {
   try {
-    const restaurantId = req.params.restaurantId as string
-    // el último cierre, aunque sea de ayer
+    // sin id, el último cierre, aunque sea de ayer
     const summary = await prisma.dailySummary.findFirst({
-      where: { restaurantId },
+      where: { restaurantId, ...where },
       orderBy: { createdAt: "desc" },
     })
 
@@ -84,7 +91,7 @@ export const downloadTodayPDF = async (req: Request, res: Response) => {
     })
 
     res.setHeader("Content-Type", "application/pdf")
-    res.setHeader("Content-Disposition", `attachment; filename=cierre-${Date.now()}.pdf`)
+    res.setHeader("Content-Disposition", `attachment; filename=cierre-${dayKey(summary.date)}.pdf`)
     doc.pipe(res)
 
     // Encabezado
@@ -96,7 +103,7 @@ export const downloadTodayPDF = async (req: Request, res: Response) => {
     // Ventas
     doc.fontSize(13).font("Helvetica-Bold").fillColor("#000000").text("Ventas del día")
     doc.moveDown(0.4)
-    drawRow(doc, "Mesas cerradas",  `${summary.totalOrdenes}`)
+    drawRow(doc, "Órdenes cobradas",  `${summary.totalOrdenes}`)
     drawRow(doc, "Platos vendidos", `${summary.totalPlatos}`)
     drawRow(doc, "Efectivo",        col(summary.efectivo))
     drawRow(doc, "Bancolombia",     col(summary.bancolombia))
@@ -185,6 +192,15 @@ export const downloadTodayPDF = async (req: Request, res: Response) => {
   }
 }
 
+export const downloadTodayPDF = async (req: Request, res: Response) =>
+  sendClosePDF(res, req.params.restaurantId as string, {})
+
+export const downloadClosePDF = async (req: Request, res: Response) => {
+  const summaryId = objectId.safeParse(req.params.summaryId)
+  if (!summaryId.success) return sendError(res, "NO_SUMMARY")
+  return sendClosePDF(res, req.params.restaurantId as string, { id: summaryId.data })
+}
+
 // Reporte completo: todos los cierres más el detalle de compras, gastos y pagos.
 // Es lo que después se puede reiniciar; X-Report-Until dice hasta dónde llega.
 export const downloadSummaryPDF = async (req: Request, res: Response) => {
@@ -214,6 +230,8 @@ export const downloadSummaryPDF = async (req: Request, res: Response) => {
         include: { user: { select: { name: true } } },
       }),
     ])
+
+    const tips = await getTipsByEmployee(restaurantId, new Date(0), new Date(until.getTime() + 1), until)
 
     const doc = new PDFDocument({ margin: 50 })
 
@@ -306,6 +324,18 @@ export const downloadSummaryPDF = async (req: Request, res: Response) => {
         .text(`  Neto del día: ${col(summary.totalIngresos)}`)
       doc.font("Helvetica").fillColor("#333333")
       doc.moveDown(0.9)
+    }
+
+    // Propinas por empleado
+    drawDivider(doc, "#cccccc")
+    doc.fontSize(13).font("Helvetica-Bold").fillColor("#000000").text("Propinas por empleado")
+    doc.moveDown(0.5)
+    if (tips.rows.length === 0) {
+      doc.fontSize(10).font("Helvetica").fillColor("#aaaaaa").text("  Sin propinas registradas")
+    }
+    for (const t of tips.rows) {
+      doc.fontSize(10).font("Helvetica").fillColor("#333333")
+        .text(`${t.name}   Cobradas: ${col(t.cobradas)}   Entregadas: ${col(t.entregadas)}   Pendientes: ${col(t.pendientes)}`)
     }
 
     // Detalle de compras y gastos

@@ -211,3 +211,67 @@ export type SalesGroup = {
 }
 
 export type SalesGroupReport = { from: string; to: string; rows: SalesGroup[] }
+
+// ---- Caja, cierres y propinas (backend/src/lib/cashClose.ts y reports.ts) ----
+
+export type PeriodTotals = {
+  totalOrdenes: number
+  totalPlatos: number
+  ventas: number
+  efectivo: number
+  bancolombia: number
+  nequi: number
+  totalPropinas: number
+  baseCaja: number
+  totalGastos: number
+  totalCompras: number
+  gastosEfectivo: number
+  comprasEfectivo: number
+  totalPagosEmpleados: number
+  propinasEntregadas: number
+  sueldosEfectivo: number
+  propinasEntregadasEfectivo: number
+  neto: number
+  efectivoEnCaja: number
+  periodStart: string
+  lastCloseAt: string | null
+}
+
+export type FinanceDashboard = {
+  totals: PeriodTotals
+  /** propinas cobradas y aún no entregadas, contando también lo de cierres anteriores */
+  propinasPorEntregar: number
+  chart: SummaryChart[]
+  summaries: DailySummary[]
+  mesasOcupadas: number
+  totalMesas: number
+}
+
+export type CashCloseAmounts = {
+  ordenes: number
+  ingresos: number
+  baseCaja: number
+  compras: number
+  gastos: number
+  sueldos: number
+  neto: number
+  propinasCobradas: number
+  propinasEntregadas: number
+}
+
+export type CashCloseReport = {
+  from: string
+  to: string
+  rows: Array<CashCloseAmounts & { id: string; date: string; closedAt: string }>
+  totals: CashCloseAmounts
+  open: PeriodTotals
+}
+
+export type TipAmounts = { cobradas: number; entregadas: number; pendientes: number; saldo: number }
+
+export type TipsReport = {
+  from: string
+  to: string
+  rows: Array<TipAmounts & { userId: string; name: string }>
+  totals: TipAmounts
+}

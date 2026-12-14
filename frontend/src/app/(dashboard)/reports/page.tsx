@@ -9,7 +9,9 @@ import { cop, dayKey } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import type {
   Category, PaymentMethodReport, ProductsSoldReport, SalesGroupReport, SalesGroup,
+  CashCloseReport, TipsReport,
 } from "@/types/api"
+import { CashCloseView, TipsView } from "@/components/reports/FinanceReports"
 import TopBar from "@/components/ui/layout/TopBar"
 import { Field, Input, Select } from "@/components/ui/input"
 import { useToast } from "@/components/ui/toast"
@@ -102,12 +104,16 @@ type Tab =
   | "inventoryCost"
   | "expiration"
   | "alerts"
+  | "cashClose"
+  | "tips"
 
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: "products",  label: "Productos" },
   { id: "payments",  label: "Medios de pago" },
   { id: "employees", label: "Por empleado" },
   { id: "tables",    label: "Por mesa" },
+  { id: "cashClose", label: "Cierres de caja" },
+  { id: "tips",      label: "Propinas" },
   { id: "inventory", label: "Inventario actual" },
   { id: "inventoryCost", label: "Costo inventario" },
   { id: "expiration", label: "Vencimientos y bajas" },
@@ -123,7 +129,12 @@ const ENDPOINT: Record<Tab, string> = {
   inventoryCost: "inventory-cost",
   expiration: "expiration-writeoffs",
   alerts: "inventory-alerts",
+  cashClose: "cash-close",
+  tips: "tips",
 }
+
+// los que se filtran por rango de fechas
+const RANGE_TABS: Tab[] = ["products", "payments", "employees", "tables", "cashClose", "tips"]
 const daysAgo = (n: number) => dayKey(new Date(Date.now() - n * 24 * 60 * 60 * 1000))
 
 const th = "px-4 py-2 text-left text-sm font-semibold text-soft"
@@ -197,6 +208,9 @@ export default function ReportsPage() {
 
   const [expirationDays, setExpirationDays] = useState(7)
 
+  const [cashClose, setCashClose] = useState<CashCloseReport | null>(null)
+  const [tips, setTips] = useState<TipsReport | null>(null)
+
   useEffect(() => {
     if (!restaurantId) return
     api.get(`/categories/${restaurantId}`).then(r => setCategories(r.data)).catch(() => {})
@@ -207,7 +221,7 @@ const load = useCallback(async () => {
   if (!restaurantId) return
 
   if (
-    ["products", "payments", "employees", "tables"].includes(tab) &&
+    RANGE_TABS.includes(tab) &&
     (!from || !to)
   ) return
 
@@ -217,7 +231,7 @@ const load = useCallback(async () => {
     const params: Record<string, string> = {}
 
     // Parámetros para reportes de ventas
-    if (["products", "payments", "employees", "tables"].includes(tab)) {
+    if (RANGE_TABS.includes(tab)) {
       params.from = from
       params.to = to
     }
@@ -255,6 +269,10 @@ const load = useCallback(async () => {
       setExpiration(res.data)
     } else if (tab === "alerts") {
       setAlerts(res.data)
+    } else if (tab === "cashClose") {
+      setCashClose(res.data)
+    } else if (tab === "tips") {
+      setTips(res.data)
     }
 
   } catch (err) {
@@ -701,6 +719,11 @@ useEffect(() => {
       )}
     </section>
   </>
+
+) : tab === "cashClose" && cashClose ? (
+  <CashCloseView report={cashClose} />
+) : tab === "tips" && tips ? (
+  <TipsView report={tips} />
 ) : null}
 
       </div>

@@ -169,3 +169,120 @@ export const salesByTable = (orders: SoldOrder[], numbers: Map<string, number>) 
     o => o.tableId ?? NO_TABLE,
     k => (numbers.has(k) ? `Mesa ${numbers.get(k)}` : k === NO_TABLE ? "Sin mesa" : "Mesa eliminada")
   )
+
+// ---------- 4. Cierres de caja ----------
+
+export type ClosedSummary = {
+  id: string
+  date: Date
+  createdAt: Date
+  totalIngresos: number // neto
+  totalOrdenes: number
+  totalPropinas: number
+  propinasEntregadas: number
+  baseCaja: number
+  totalCompras: number
+  totalGastos: number
+  totalPagosEmpleados: number
+}
+
+export type CashCloseAmounts = {
+  ordenes: number
+  ingresos: number
+  baseCaja: number
+  compras: number
+  gastos: number
+  sueldos: number
+  neto: number
+  propinasCobradas: number
+  propinasEntregadas: number
+}
+
+export const cashCloseReport = (summaries: ClosedSummary[]) => {
+  const rows = summaries.map(s => ({
+    id: s.id,
+    date: dayKey(s.date),
+    closedAt: s.createdAt,
+    ordenes: s.totalOrdenes,
+    // el resumen guarda el neto; las ventas salen de deshacer la cuenta
+    ingresos: s.totalIngresos - s.baseCaja + s.totalGastos + s.totalCompras + s.totalPagosEmpleados,
+    baseCaja: s.baseCaja,
+    compras: s.totalCompras,
+    gastos: s.totalGastos,
+    sueldos: s.totalPagosEmpleados,
+    neto: s.totalIngresos,
+    propinasCobradas: s.totalPropinas,
+    propinasEntregadas: s.propinasEntregadas,
+  }))
+
+  const totals: CashCloseAmounts = {
+    ordenes: 0, ingresos: 0, baseCaja: 0, compras: 0, gastos: 0, sueldos: 0, neto: 0,
+    propinasCobradas: 0, propinasEntregadas: 0,
+  }
+  for (const row of rows) {
+    for (const key of Object.keys(totals) as Array<keyof CashCloseAmounts>) totals[key] += row[key]
+  }
+
+  return { rows, totals }
+}
+
+// ---------- 5. Propinas por empleado ----------
+
+export type TipEntry = { userId: string; tip: number; at: Date }
+
+export type TipRow = {
+  userId: string
+  name: string
+  cobradas: number
+  entregadas: number
+  // cobradas − entregadas dentro del rango; negativo = en el rango se entregó más de lo cobrado
+  pendientes: number
+  // lo que se le debe hoy contando todo el historial guardado
+  saldo: number
+}
+
+// `collected` son las propinas de las órdenes que atendió cada persona; `delivered`, las que se le pagaron.
+// Se pasa todo el historial: el rango solo decide qué entra en las columnas del periodo.
+export const tipsByEmployee = (
+  collected: TipEntry[],
+  delivered: TipEntry[],
+  names: Map<string, string>,
+  start: Date,
+  end: Date
+) => {
+  const map = new Map<string, TipRow>()
+  const rowOf = (userId: string) => {
+    let row = map.get(userId)
+    if (!row) map.set(userId, row = { userId, name: names.get(userId) ?? "Empleado eliminado", cobradas: 0, entregadas: 0, pendientes: 0, saldo: 0 })
+    return row
+  }
+  const inRange = (at: Date) => at >= start && at < end
+
+  for (const c of collected) {
+    const row = rowOf(c.userId)
+    row.saldo += c.tip
+    if (inRange(c.at)) row.cobradas += c.tip
+  }
+  for (const d of delivered) {
+    const row = rowOf(d.userId)
+    row.saldo -= d.tip
+    if (inRange(d.at)) row.entregadas += d.tip
+  }
+
+  const rows = [...map.values()]
+    .map(r => ({ ...r, pendientes: r.cobradas - r.entregadas }))
+    .filter(r => r.cobradas || r.entregadas || r.saldo)
+    .sort((a, b) => b.saldo - a.saldo || a.name.localeCompare(b.name))
+
+  const totals = rows.reduce(
+    (t, r) => ({
+      cobradas: t.cobradas + r.cobradas,
+      entregadas: t.entregadas + r.entregadas,
+      pendientes: t.pendientes + r.pendientes,
+      saldo: t.saldo + r.saldo,
+    }),
+    { cobradas: 0, entregadas: 0, pendientes: 0, saldo: 0 }
+  )
+
+  return { rows, totals }
+}

@@ -23,11 +23,14 @@ export const CreateEmployeeSchema = z.object({
   password: z.string().min(8).max(72),
 })
 
+// Un medio mal escrito ("efectivo", "Caja") quedaría fuera del efectivo en caja: solo se aceptan estos
+const cashMethod = z.enum(["Efectivo", "Nequi", "Bancolombia"])
+
 export const CashMovementSchema = z.object({
   type: z.enum(["COMPRA", "GASTO", "BASE_CAJA"]),
   concept: z.string().min(1).max(160),
   amount: z.number().positive().max(1_000_000_000),
-  paymentMethod: z.string().max(40).optional().nullable(),
+  paymentMethod: cashMethod.optional().nullable(),
   notes: z.string().max(400).optional().nullable(),
   restaurantId: objectId,
 })
@@ -38,9 +41,9 @@ export const EmployeePaymentSchema = z.object({
   salary: z.number().min(0).max(1_000_000_000),
   tip: z.number().min(0).max(1_000_000_000).optional(),
   // con qué se le pagó: el efectivo sale de la caja y se descuenta en el cierre de caja
-  paymentMethod: z.enum(["Efectivo", "Nequi", "Bancolombia"]).default("Efectivo"),
+  paymentMethod: cashMethod.default("Efectivo"),
   notes: z.string().max(400).optional().nullable(),
-})
+}).refine(p => p.salary > 0 || (p.tip ?? 0) > 0, { message: "Indica un sueldo o una propina mayor que cero." })
 
 export const ProductSchema = z.object({
   name: z.string().min(1).max(120),
@@ -121,7 +124,7 @@ export const PurchaseSchema = z.object({
     (items) => new Set(items.map(item => item.productId)).size === items.length,
     { message: "No puedes agregar el mismo producto dos veces en una compra" }
   ),
-  paymentMethod: z.string().max(40).optional().nullable(),
+  paymentMethod: cashMethod.optional().nullable(),
   notes: z.string().max(400).optional().nullable(),
 })
 

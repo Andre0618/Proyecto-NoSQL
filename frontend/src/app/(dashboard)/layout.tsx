@@ -11,7 +11,7 @@ import { endSession, isSessionExpired, setSession, tokenExpiresAt, useCurrentUse
 import { hasFeature } from "@/lib/tenant"
 import type { Feature, TenantConfig } from "@/types/api"
 
-const ADMIN_ONLY = ["/dashboard", "/inventory", "/purchases", "/employees"]
+const ADMIN_ONLY = ["/dashboard", "/inventory", "/purchases", "/reports", "/employees"]
 // pantallas que existen solo si el plan del restaurante incluye la funcionalidad
 const FEATURE_ROUTES: Record<string, Feature> = { "/purchases": "cash_management" }
 

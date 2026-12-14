@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { Moon, Trash2 } from "lucide-react"
+import { FileDown, Moon, Trash2 } from "lucide-react"
 
 import api from "@/lib/axios"
 import { useCurrentUser } from "@/lib/auth"
@@ -9,9 +9,8 @@ import { hasFeature } from "@/lib/tenant"
 import { apiMessage } from "@/lib/errors"
 import { cop, copMinus, shortDate, timeOfDay } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import type {
-  CashMovement, DailySummary, DashboardStats, EmployeePayment, Order, SummaryChart,
-} from "@/types/api"
+import { triggerBlobDownload } from "@/lib/download"
+import type { DailySummary, FinanceDashboard, Order } from "@/types/api"
 import TopBar from "@/components/ui/layout/TopBar"
 import { OPEN_CLOSE_DAY_EVENT } from "@/components/ui/layout/DayActions"
 import BarChart from "@/components/ui/BarChart"
@@ -38,21 +37,14 @@ const compactMoney = (v: number) => {
   return `$${v}`
 }
 
-const sum = <T,>(items: T[], pick: (item: T) => number) => items.reduce((s, i) => s + pick(i), 0)
-
 export default function DashboardPage() {
   const toast = useToast()
   const { user, token, restaurantId } = useCurrentUser()
-  // sin esa funcionalidad en el plan, el servidor rechaza esas dos consultas: ni se piden
-  const hasCash = hasFeature(user, "cash_management")
+  const hasPdf = hasFeature(user, "pdf_reports")
   const restaurantName = user?.restaurantName ?? ""
 
-  const [stats, setStats] = useState<DashboardStats | null>(null)
+  const [data, setData] = useState<FinanceDashboard | null>(null)
   const [history, setHistory] = useState<Order[]>([])
-  const [summaries, setSummaries] = useState<DailySummary[]>([])
-  const [movements, setMovements] = useState<CashMovement[]>([])
-  const [payments, setPayments] = useState<EmployeePayment[]>([])
-  const [chartData, setChartData] = useState<SummaryChart[]>([])
   const [loaded, setLoaded] = useState(false)
 
   const [period, setPeriod] = useState<Period>("week")
@@ -65,32 +57,27 @@ export default function DashboardPage() {
   useEffect(() => {
     const onDayClosed = () => {
       setHistory([])
-      setStats(null)
+      setData(null)
       setReloadKey(k => k + 1)
     }
     window.addEventListener("day-closed", onDayClosed)
     return () => window.removeEventListener("day-closed", onDayClosed)
   }, [])
 
+  // las cifras, la gráfica y el historial llegan juntos y el servidor los guarda en caché
   const loadToday = useCallback(async () => {
     if (!restaurantId) return
     const results = await Promise.allSettled([
-      api.get(`orders/stats/${restaurantId}`),
+      api.get(`dashboard/${restaurantId}?period=${period}`),
       api.get(`orders/history/${restaurantId}`),
-      api.get(`daily-summary/history/${restaurantId}`),
-      hasCash ? api.get(`cash-movements/${restaurantId}`) : Promise.resolve({ data: [] }),
-      hasCash ? api.get(`employee-payments/${restaurantId}`) : Promise.resolve({ data: [] }),
     ])
-    const [s, h, sm, mv, pay] = results
-    if (s.status === "fulfilled") setStats(s.value.data)
+    const [d, h] = results
+    if (d.status === "fulfilled") setData(d.value.data)
     if (h.status === "fulfilled") setHistory(h.value.data)
-    if (sm.status === "fulfilled") setSummaries(sm.value.data)
-    if (mv.status === "fulfilled") setMovements(mv.value.data)
-    if (pay.status === "fulfilled") setPayments(pay.value.data)
     const failed = results.find(r => r.status === "rejected") as PromiseRejectedResult | undefined
     if (failed) toast.error(apiMessage(failed.reason, "No se pudieron cargar algunos datos del dashboard."))
     setLoaded(true)
-  }, [restaurantId, hasCash, toast])
+  }, [restaurantId, period, toast])
 
   useEffect(() => {
     if (!restaurantId || !token) return
@@ -106,35 +93,22 @@ export default function DashboardPage() {
     return () => window.clearInterval(id)
   }, [restaurantId, token, loadToday])
 
-  useEffect(() => {
-    if (!restaurantId || !token) return
-    api.get(`daily-summary/chart/${restaurantId}?period=${period}`)
-      .then(r => setChartData(r.data))
-      .catch(() => setChartData([]))
-  }, [restaurantId, token, period, reloadKey])
+  const totals = data?.totals
+  const summaries = data?.summaries ?? []
+  const chartData = data?.chart
 
-  // "hoy" es desde el último cierre y no el día del calendario; si no, una venta de las 11:58 p. m. se pierde a medianoche
-  const periodStart = stats ? new Date(stats.periodStart).getTime() : Infinity
-  const afterClose = (createdAt: string) => new Date(createdAt).getTime() > periodStart
-  const lastCloseAt = stats?.lastCloseAt ?? null
+  // "hoy" es desde el último cierre y no el día del calendario; el servidor ya lo calcula así
+  const lastCloseAt = totals?.lastCloseAt ?? null
   const justClosed = lastCloseAt !== null && Date.now() - new Date(lastCloseAt).getTime() < 12 * 60 * 60 * 1000
 
-  const ventas = stats?.totalIngresos ?? 0
-  const pedidos = stats?.totalPedidos ?? 0
-  const platos = stats?.totalPlatos ?? 0
-  const propinasCobradas = stats?.totalPropinas ?? 0
+  const ventas = totals?.ventas ?? 0
+  const pedidos = totals?.totalOrdenes ?? 0
+  const platos = totals?.totalPlatos ?? 0
+  const propinasCobradas = totals?.totalPropinas ?? 0
+  const propinasEntregadas = totals?.propinasEntregadas ?? 0
+  const neto = totals?.neto ?? 0
 
-  const todayMovements = movements.filter(m => afterClose(m.createdAt))
-  const movementTotal = (type: CashMovement["type"]) =>
-    sum(todayMovements.filter(m => m.type === type), m => m.amount)
-  const base = movementTotal("BASE_CAJA")
-  const gastos = movementTotal("GASTO")
-  const compras = movementTotal("COMPRA")
-  const sueldos = sum(payments.filter(p => afterClose(p.createdAt)), p => p.salary)
-
-  const neto = ventas + base - gastos - compras - sueldos
-
-  const bars = useMemo(() => chartData.map(d => {
+  const bars = useMemo(() => (chartData ?? []).map(d => {
     const [, month, day] = d.date.slice(0, 10).split("-")
     const value = metric === "ventas" ? d.efectivo + d.bancolombia + d.nequi : metric === "neto" ? d.ingresos : d.pedidos
     return { label: `${day}/${month}`, value }
@@ -145,7 +119,6 @@ export default function DashboardPage() {
     setDeleting(true)
     try {
       await api.delete(`daily-summary/entry/${deleteTarget.id}`)
-      setSummaries(prev => prev.filter(s => s.id !== deleteTarget.id))
       setReloadKey(k => k + 1)
       toast.success("Cierre eliminado del historial.")
     } catch (err) {
@@ -153,6 +126,15 @@ export default function DashboardPage() {
     } finally {
       setDeleting(false)
       setDeleteTarget(null)
+    }
+  }
+
+  const downloadClose = async (summary: DailySummary) => {
+    try {
+      const res = await api.get(`daily-summary/pdf/close/${restaurantId}/${summary.id}`, { responseType: "blob" })
+      triggerBlobDownload(new Blob([res.data], { type: "application/pdf" }), `cierre-${summary.date.slice(0, 10)}.pdf`)
+    } catch {
+      toast.error("No se pudo descargar el PDF del cierre.")
     }
   }
 
@@ -186,7 +168,7 @@ export default function DashboardPage() {
           </p>
           <p className="mt-1.5 text-soft">
             {pedidos} {pedidos === 1 ? "orden cerrada" : "órdenes cerradas"}, {platos} {platos === 1 ? "plato" : "platos"}
-            {stats ? ` y ${stats.mesasOcupadas} de ${stats.totalMesas} mesas ocupadas.` : "."}
+            {data ? ` y ${data.mesasOcupadas} de ${data.totalMesas} mesas ocupadas.` : "."}
           </p>
           {justClosed && lastCloseAt && (
             <p className="mt-1 text-sm text-good">
@@ -268,21 +250,26 @@ export default function DashboardPage() {
               <h2 className="font-display text-lg font-bold">Caja del día</h2>
               <dl className="mt-2 text-[15px]">
                 <Row label="Ventas" value={cop(ventas)} />
-                <Row label="Base de caja" value={`+ ${cop(base)}`} />
-                <Row label="Gastos" value={copMinus(gastos)} muted />
-                <Row label="Compras" value={copMinus(compras)} muted />
-                <Row label="Sueldos pagados" value={copMinus(sueldos)} muted />
+                <Row label="Base de caja" value={`+ ${cop(totals?.baseCaja ?? 0)}`} />
+                <Row label="Gastos" value={copMinus(totals?.totalGastos ?? 0)} muted />
+                <Row label="Compras" value={copMinus(totals?.totalCompras ?? 0)} muted />
+                <Row label="Sueldos pagados" value={copMinus(totals?.totalPagosEmpleados ?? 0)} muted />
                 <div className="mt-2 flex items-baseline justify-between border-t-2 border-ink/80 pt-3">
                   <dt className="font-display text-base font-bold">Neto del día</dt>
                   <dd className={cn("font-display text-2xl font-extrabold tnum", neto < 0 ? "text-bad" : "text-brand")}>{cop(neto)}</dd>
                 </div>
+                <Row label="Efectivo que debe haber en caja" value={cop(totals?.efectivoEnCaja ?? 0)} plain />
               </dl>
             </section>
 
             <section className="rounded-lg bg-surface-2 px-4 py-4 sm:px-5">
               <h2 className="font-display text-base font-bold">Propinas de hoy</h2>
               <p className="text-sm text-soft">Son del personal</p>
-              <p className="mt-2 font-display text-3xl font-extrabold tnum">{cop(propinasCobradas)}</p>
+              <dl className="mt-2 text-[15px]">
+                <Row label="Cobradas" value={cop(propinasCobradas)} />
+                <Row label="Entregadas" value={copMinus(propinasEntregadas)} muted />
+                <Row label="Pendiente por entregar (acumulado)" value={cop(data?.propinasPorEntregar ?? 0)} plain />
+              </dl>
             </section>
           </div>
         </div>
@@ -301,7 +288,7 @@ export default function DashboardPage() {
                       {["Fecha", "Órdenes", "Platos", "Propinas", "Gastos y compras", "Neto"].map((h, i) => (
                         <th key={h} className={cn("py-2 pr-4 font-semibold", i >= 1 && "text-right")}>{h}</th>
                       ))}
-                      <th className="w-12" aria-label="Acciones" />
+                      <th className="w-24" aria-label="Acciones" />
                     </tr>
                   </thead>
                   <tbody>
@@ -315,7 +302,16 @@ export default function DashboardPage() {
                           <td className="py-3 pr-4 text-right tnum">{cop(s.totalPropinas)}</td>
                           <td className="py-3 pr-4 text-right text-soft tnum">{out > 0 ? copMinus(out) : "–"}</td>
                           <td className="py-3 pr-4 text-right font-display font-bold tnum">{cop(s.totalIngresos)}</td>
-                          <td className="py-1 text-right">
+                          <td className="flex justify-end py-1">
+                            {hasPdf && (
+                              <button
+                                onClick={() => downloadClose(s)}
+                                aria-label={`Descargar el PDF del cierre del ${shortDate(s.date)}`}
+                                className="grid size-10 place-items-center rounded-md text-faint transition-colors hover:bg-brand/15 hover:text-brand"
+                              >
+                                <FileDown size={16} />
+                              </button>
+                            )}
                             <button
                               onClick={() => setDeleteTarget(s)}
                               aria-label={`Eliminar el cierre del ${shortDate(s.date)}`}
@@ -340,6 +336,15 @@ export default function DashboardPage() {
                       <p className="text-sm text-soft">{s.totalOrdenes} órdenes · {s.totalPlatos} platos</p>
                     </div>
                     <span className="font-display font-bold tnum">{cop(s.totalIngresos)}</span>
+                    {hasPdf && (
+                      <button
+                        onClick={() => downloadClose(s)}
+                        aria-label={`Descargar el PDF del cierre del ${shortDate(s.date)}`}
+                        className="grid size-10 place-items-center rounded-md text-faint hover:bg-brand/15 hover:text-brand"
+                      >
+                        <FileDown size={16} />
+                      </button>
+                    )}
                     <button
                       onClick={() => setDeleteTarget(s)}
                       aria-label={`Eliminar el cierre del ${shortDate(s.date)}`}

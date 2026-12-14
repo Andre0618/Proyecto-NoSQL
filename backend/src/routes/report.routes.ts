@@ -11,6 +11,7 @@ import {
 import { authMiddleware, adminOnly } from "../middlewares/auth.middleware"
 import { sameRestaurant } from "../middlewares/tenant.middleware"
 import { getInventoryAlertsController } from "../controllers/inventoryAlerts.controller"
+import { getCashCloseReport, getTipsReport } from "../controllers/financeReport.controller"
 
 const router = Router()
 
@@ -21,6 +22,10 @@ router.get("/payment-methods/:restaurantId", authMiddleware, adminOnly, sameRest
 router.get("/by-employee/:restaurantId", authMiddleware, adminOnly, sameRestaurant, getSalesByEmployee)
 router.get("/by-table/:restaurantId", authMiddleware, adminOnly, sameRestaurant, getSalesByTable)
 
+
+// Reportes financieros: cierres de caja y propinas por empleado
+router.get("/cash-close/:restaurantId", authMiddleware, adminOnly, sameRestaurant, getCashCloseReport)
+router.get("/tips/:restaurantId", authMiddleware, adminOnly, sameRestaurant, getTipsReport)
 
 // Reportes de inventario
 router.get("/inventory/:restaurantId", authMiddleware, adminOnly, sameRestaurant, getInventoryReport)
